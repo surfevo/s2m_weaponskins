@@ -24,7 +24,8 @@ jobs:
         run: |
           printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list
           apt-get -o Acquire::Check-Valid-Until=false update
-          apt-get install -y build-essential cmake ninja-build git zlib1g-dev ca-certificates
+          apt-get install -y build-essential ninja-build git zlib1g-dev ca-certificates curl
+          curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.30.5/cmake-3.30.5-linux-x86_64.tar.gz | tar -xz -C /usr/local --strip-components=1
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
