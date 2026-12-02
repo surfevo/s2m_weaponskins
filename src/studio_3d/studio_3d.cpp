@@ -12,11 +12,14 @@
 #include <source2mod/sdk/schema/classes/CBaseEntity.h>
 #include <source2mod/sdk/schema/classes/CBaseModelEntity.h>
 #include <source2mod/sdk/schema/classes/CBasePlayerWeapon.h>
+#include <source2mod/sdk/schema/classes/CBodyComponent.h>
 #include <source2mod/sdk/schema/classes/CCollisionProperty.h>
 #include <source2mod/sdk/schema/classes/CCSPlayerController.h>
 #include <source2mod/sdk/schema/classes/CCSPlayerPawn.h>
 #include <source2mod/sdk/schema/classes/CCSPlayer_MovementServices.h>
+#include <source2mod/sdk/schema/classes/CDynamicProp.h>
 #include <source2mod/sdk/schema/classes/CEconEntity.h>
+#include <source2mod/sdk/schema/classes/CGameSceneNode.h>
 #include <source2mod/sdk/schema/classes/CPlayer_CameraServices.h>
 
 #include <algorithm>
@@ -33,6 +36,7 @@ namespace
 
 constexpr float kDeg2Rad = 3.1415926535f / 180.0f;
 constexpr float kRad2Deg = 180.0f / 3.1415926535f;
+constexpr const char* kCameraPropModel = "models/chicken/chicken.vmdl";
 
 float NormalizeAngleDelta(float deg)
 {
@@ -124,7 +128,9 @@ void Studio3D::OnLevelShutdown()
         if (auto* pc = CCSPlayerController::FromSlot(i))
             RestorePlayerCamera(pc);
         DestroyPreviewEntities(i);
+        const uint32_t nextGen = m_previews[i].sessionGen + 1;
         m_previews[i] = {};
+        m_previews[i].sessionGen = nextGen;
     }
     m_previewEntIndices.clear();
 }
@@ -136,7 +142,9 @@ void Studio3D::OnClientDisconnect(CPlayerSlot slot)
     if (auto* pc = CCSPlayerController::FromSlot(idx))
         RestorePlayerCamera(pc);
     DestroyPreviewEntities(idx);
+    const uint32_t nextGen = m_previews[idx].sessionGen + 1;
     m_previews[idx] = {};
+    m_previews[idx].sessionGen = nextGen;
 }
 
 bool Studio3D::IsPreviewEntity(const CEntityInstance* ent) const
@@ -159,6 +167,7 @@ void Studio3D::DestroyPreviewEntities(int idx)
 {
     if (idx < 0 || idx >= 64) return;
     auto& pv = m_previews[idx];
+    ++pv.sessionGen;
 
     if (pv.weaponEntIndex >= 0)
     {
@@ -201,6 +210,9 @@ StudioPreviewMode Studio3D::ResolveDesiredMode(CCSPlayerController* player, cons
 {
     if (IsPlayerDeadPreview(player))
         return StudioPreviewMode::None;
+
+    if (m_config && !m_config->Config().studio.enable3dPreview)
+        return StudioPreviewMode::FirstPerson;
 
     if (state.ui.firstPersonMode || state.ui.category == SkinCategory::Gloves)
         return StudioPreviewMode::FirstPerson;
@@ -249,30 +261,93 @@ WeaponSkinConfig Studio3D::BuildActiveShowcaseConfig(const PlayerSkinState& stat
     return cfg;
 }
 
-void Studio3D::EnsureCameraEntity(CCSPlayerController* player, int idx)
+bool Studio3D::EnsureCameraEntity(CCSPlayerController* player, int idx)
 {
-    if (!player || !g_pSource2ModEntities || !g_pSource2ModTransmit) return;
+    if (!player || !g_pSource2ModEntities || !g_pSource2ModTransmit) return false;
     CCSPlayerPawn* pawn = player->GetPlayerPawn();
-    if (!pawn || !pawn->IsAlive()) return;
+    if (!pawn || !pawn->IsAlive()) return false;
     auto* camSvc = pawn->m_pCameraServices();
-    if (!camSvc) return;
+    if (!camSvc) return false;
 
     auto& pv = m_previews[idx];
     CBaseEntity* camEnt = pv.cameraEntity.Get();
     if (!camEnt)
     {
-        CEntityKeyValues* kv = g_pSource2ModEntities->CreateEntityKeyValues("info_target", &pv.anchorEye, &pv.anchorView);
-        if (!kv) return;
-        m_spawningPreview = true;
-        camEnt = g_pSource2ModEntities->SpawnEntityByClassname("info_target", kv);
-        m_spawningPreview = false;
-        if (!camEnt) return;
+        if (m_isModelAvailable && !m_isModelAvailable(kCameraPropModel))
+            return false;
+
+        auto spawnCameraProp = [&](const char* classname) -> CBaseEntity* {
+            CEntityKeyValues* kv = g_pSource2ModEntities->CreateEntityKeyValues(classname, &pv.anchorEye, &pv.anchorView);
+            if (!kv) return nullptr;
+            kv->SetString("model", kCameraPropModel);
+            kv->SetInt("solid", 0);
+            kv->SetBool("disableshadows", true);
+            m_spawningPreview = true;
+            CBaseEntity* ent = g_pSource2ModEntities->SpawnEntityByClassname(classname, kv);
+            m_spawningPreview = false;
+            return ent;
+        };
+
+        camEnt = spawnCameraProp("prop_dynamic");
+        if (!camEnt)
+            camEnt = spawnCameraProp("prop_dynamic_override");
+        if (!camEnt || !camEnt->m_pEntity)
+            return false;
+
+        auto* prop = reinterpret_cast<CDynamicProp*>(camEnt);
+        prop->SetMoveType(MOVETYPE_NONE);
+        prop->m_bAnimatedEveryTick = true;
+        prop->m_bAnimatedEveryTick.NetworkStateChanged();
+        prop->m_nRenderMode = kRenderTransAlpha;
+        prop->m_nRenderMode.NetworkStateChanged();
+        prop->m_clrRender = Color(255, 255, 255, 1);
+        prop->m_clrRender.NetworkStateChanged();
+
+        if (auto* body = prop->m_CBodyComponent(); body && body->m_pSceneNode())
+        {
+            body->m_pSceneNode()->m_flScale = 0.001f;
+            body->m_pSceneNode()->m_flScale.NetworkStateChanged();
+        }
+        if (auto* col = prop->m_pCollision())
+        {
+            col->m_nSolidType = SOLID_NONE;
+            col->m_usSolidFlags = FSOLID_NOT_SOLID;
+            prop->CollisionRulesChanged();
+        }
+
         pv.cameraEntity = camEnt->GetHandle();
         pv.cameraEntIndex = camEnt->GetEntityIndex().Get();
         m_previewEntIndices.insert(pv.cameraEntIndex);
 
         g_pSource2ModTransmit->HookEntity(camEnt, false);
         g_pSource2ModTransmit->SetVisible(camEnt, player->GetPlayerSlot(), true);
+
+        if (g_pSource2ModScheduler)
+        {
+            const uint32_t gen = pv.sessionGen;
+            const CHandle<CCSPlayerController> hPlayer = player->GetHandle();
+            const CHandle<CBaseEntity> hCam = pv.cameraEntity;
+            g_pSource2ModScheduler->NextFrame([this, idx, gen, hPlayer, hCam]() {
+                if (idx < 0 || idx >= 64) return;
+                const auto& curPv = m_previews[idx];
+                if (!curPv.active || curPv.sessionGen != gen ||
+                    curPv.mode == StudioPreviewMode::None || curPv.mode == StudioPreviewMode::FirstPerson)
+                    return;
+
+                auto* p = hPlayer.Get();
+                auto* pawnNow = p ? p->GetPlayerPawn() : nullptr;
+                auto* c = hCam.Get();
+                if (!pawnNow || !pawnNow->IsAlive() || !c || curPv.cameraEntity.Get() != c)
+                    return;
+
+                if (auto* svc = pawnNow->m_pCameraServices(); svc && svc->m_hViewEntity().Get() != c)
+                {
+                    svc->m_hViewEntity = hCam;
+                    svc->m_hViewEntity.NetworkStateChanged();
+                }
+            });
+        }
+        return true;
     }
 
     if (camSvc->m_hViewEntity().Get() != camEnt)
@@ -280,6 +355,7 @@ void Studio3D::EnsureCameraEntity(CCSPlayerController* player, int idx)
         camSvc->m_hViewEntity = pv.cameraEntity;
         camSvc->m_hViewEntity.NetworkStateChanged();
     }
+    return true;
 }
 
 void Studio3D::RespawnShowcaseWeapon(CCSPlayerController* player, int idx, const PlayerSkinState& state)
@@ -301,11 +377,20 @@ void Studio3D::RespawnShowcaseWeapon(CCSPlayerController* player, int idx, const
     bool isKnife = false;
     WeaponSkinConfig cfg = BuildActiveShowcaseConfig(state, defIndex, isKnife);
 
-    std::string designerName = isKnife ? "weapon_knife" : "weapon_ak47";
-    if (!isKnife && m_catalog)
+    std::string designerName = "weapon_knife";
+    if (!isKnife)
     {
-        if (const auto* wDef = m_catalog->FindWeaponByDefIndex(defIndex); wDef && !wDef->designerName.empty())
+        const auto* wDef = m_catalog ? m_catalog->FindWeaponByDefIndex(defIndex) : nullptr;
+        if (wDef && !wDef->designerName.empty())
+        {
             designerName = wDef->designerName;
+        }
+        else
+        {
+            defIndex = 7;
+            cfg.defIndex = 7;
+            designerName = "weapon_ak47";
+        }
     }
 
     const Vector fwd = ForwardFromAngles(pv.anchorView);
@@ -340,20 +425,33 @@ void Studio3D::RespawnShowcaseWeapon(CCSPlayerController* player, int idx, const
         col->m_usSolidFlags = FSOLID_NOT_SOLID;
         ent->CollisionRulesChanged();
     }
-    ent->AcceptInput("DisableMotion");
 
     g_pSource2ModTransmit->HookEntity(ent, false);
     g_pSource2ModTransmit->SetVisible(ent, player->GetPlayerSlot(), true);
 
-    const uint64_t steamId = player->GetSteamID();
-    const uint32_t accountId = static_cast<uint32_t>(steamId & 0xFFFFFFFFULL);
-    bool useLegacy = false;
-    if (cfg.paintKit > 0 && m_catalog)
+    bool hasSticker = false;
+    for (int i = 0; i < 5; ++i)
     {
-        if (const auto* pk = m_catalog->FindPaintKit(cfg.paintKit))
-            useLegacy = pk->useLegacyModel;
+        if (cfg.stickers[i].id > 0)
+        {
+            hasSticker = true;
+            break;
+        }
     }
-    SkinApplier::ApplyAttributesToEconEntity(ent, accountId, steamId, cfg, useLegacy);
+    const bool hasCosmetic = (cfg.paintKit > 0 || cfg.statTrakEnabled || cfg.nameTag[0] != '\0' ||
+                              cfg.charm.id > 0 || hasSticker || (isKnife && defIndex >= 500));
+    if (hasCosmetic)
+    {
+        const uint64_t steamId = player->GetSteamID();
+        const uint32_t accountId = static_cast<uint32_t>(steamId & 0xFFFFFFFFULL);
+        bool useLegacy = false;
+        if (cfg.paintKit > 0 && m_catalog)
+        {
+            if (const auto* pk = m_catalog->FindPaintKit(cfg.paintKit))
+                useLegacy = pk->useLegacyModel;
+        }
+        SkinApplier::ApplyAttributesToEconEntity(ent, accountId, steamId, cfg, useLegacy);
+    }
 
     if (cfg.customModelId[0] != '\0' && m_catalog && m_config)
     {
@@ -423,6 +521,7 @@ void Studio3D::OpenSession(CCSPlayerController* player, PlayerSkinState& state)
 
     auto& pv = m_previews[idx];
     pv.active = true;
+    ++pv.sessionGen;
     pv.orbitMode = false;
     pv.hasLastCmdAngles = false;
     pv.yaw = state.ui.previewYaw;
@@ -451,7 +550,9 @@ void Studio3D::CloseSession(CCSPlayerController* player)
 
     RestorePlayerCamera(player);
     DestroyPreviewEntities(idx);
+    const uint32_t nextGen = m_previews[idx].sessionGen + 1;
     m_previews[idx] = {};
+    m_previews[idx].sessionGen = nextGen;
 
     if (CCSPlayerPawn* pawn = player->GetPlayerPawn())
         pawn->ClearFlags(FL_FROZEN);
@@ -507,7 +608,13 @@ void Studio3D::UpdatePreview(CCSPlayerController* player, PlayerSkinState& state
     if (pv.mode == StudioPreviewMode::None || pv.mode == StudioPreviewMode::FirstPerson)
         return;
 
-    EnsureCameraEntity(player, idx);
+    if (!EnsureCameraEntity(player, idx))
+    {
+        RestorePlayerCamera(player);
+        DestroyPreviewEntities(idx);
+        pv.mode = StudioPreviewMode::FirstPerson;
+        return;
+    }
 
     if (pv.mode == StudioPreviewMode::WeaponShowcase)
     {

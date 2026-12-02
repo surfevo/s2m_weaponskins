@@ -162,6 +162,7 @@ struct StudioConfig
     std::string layoutName = "s2m_weaponskins/studio";
     bool smartCloseOnDamage = true;
     bool freezeWhileOpen = false;
+    bool enable3dPreview = true;
     float cameraDistance = 42.0f;
     UiMode defaultUiMode = UiMode::Studio;
 };

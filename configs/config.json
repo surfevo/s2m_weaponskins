@@ -13,6 +13,7 @@
     "layout": "s2m_weaponskins/studio",
     "smart_close_on_damage": true,
     "freeze_while_open": false,
+    "enable_3d_preview": true,
     "camera_distance": 42.0,
     "default_ui_mode": "studio"
   },

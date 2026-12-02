@@ -184,17 +184,21 @@ void UiController::OnClientDisconnect(CPlayerSlot slot)
     DestroyPlayerHud(slot.Get());
 }
 
+bool UiController::IsCatalogWeaponDef(uint16_t defIndex) const
+{
+    return defIndex > 0 && !IsKnifeDef(defIndex) && m_catalog != nullptr &&
+           m_catalog->FindWeaponByDefIndex(defIndex) != nullptr;
+}
+
 void UiController::DestroyPlayerHud(int slotIdx)
 {
     if (slotIdx < 0 || slotIdx >= 64) return;
     auto& hs = m_playerHuds[slotIdx];
     if (auto* lay = hs.layout.Get())
     {
+        SetHudClass(hs, lay, "studio_root", "show", false);
         if (auto* p = CCSPlayerController::FromSlot(slotIdx))
-        {
-            lay->SetHasClass("studio_root", "show", false, p);
             lay->SetInputCaptureEnabled(false, p);
-        }
         lay->UnhookClicks();
         lay->Remove();
     }
@@ -215,7 +219,7 @@ CCSCustomHudLayout* UiController::EnsurePlayerHud(CCSPlayerController* player)
         if (existing->m_vecClassNames().Count() < kHudClassRecycleThreshold)
             return existing;
         // Recycle before hitting Panorama's ~860 interned class cap
-        existing->SetHasClass("studio_root", "show", false, player);
+        SetHudClass(hs, existing, "studio_root", "show", false);
         existing->SetInputCaptureEnabled(false, player);
         existing->UnhookClicks();
         existing->Remove();
@@ -236,21 +240,59 @@ CCSCustomHudLayout* UiController::EnsurePlayerHud(CCSPlayerController* player)
     g_pSource2ModTransmit->SetVisible(lay, player->GetPlayerSlot(), true);
 
     hs.layout = lay->GetHandle();
+    SetHudClass(hs, lay, "studio_root", "show", false);
     return lay;
 }
 
-void UiController::ApplyIconClass(CCSCustomHudLayout* lay,
-                                    CCSPlayerController* player,
+void UiController::SetHudClass(PlayerHudSlot& hs, CCSCustomHudLayout* lay, const char* panelId, const char* cls, bool hasClass)
+{
+    if (!lay || !panelId || !cls || !*cls)
+        return;
+
+    std::string key;
+    key.reserve(std::strlen(panelId) + 1 + std::strlen(cls));
+    key.append(panelId);
+    key.push_back('|');
+    key.append(cls);
+
+    if (auto it = hs.classCache.find(key); it != hs.classCache.end() && it->second == hasClass)
+        return;
+
+    lay->SetHasClass(panelId, cls, hasClass, nullptr);
+    hs.classCache[std::move(key)] = hasClass;
+}
+
+void UiController::SetHudVar(PlayerHudSlot& hs, CCSCustomHudLayout* lay, const char* panelId, const char* varName, const char* value)
+{
+    if (!lay || !panelId || !varName)
+        return;
+
+    const char* safeVal = value ? value : "";
+    std::string key;
+    key.reserve(std::strlen(panelId) + 1 + std::strlen(varName));
+    key.append(panelId);
+    key.push_back('|');
+    key.append(varName);
+
+    if (auto it = hs.varCache.find(key); it != hs.varCache.end() && it->second == safeVal)
+        return;
+
+    lay->SetDialogVariableString(panelId, varName, safeVal, nullptr);
+    hs.varCache[std::move(key)] = safeVal;
+}
+
+void UiController::ApplyIconClass(PlayerHudSlot& hs,
+                                    CCSCustomHudLayout* lay,
                                     const char* panelId,
                                     std::string& lastCls,
                                     const std::string& nextCls)
 {
-    if (!lay || !player || lastCls == nextCls)
+    if (!lay || lastCls == nextCls)
         return;
     if (!lastCls.empty())
-        lay->SetHasClass(panelId, lastCls.c_str(), false, player);
+        SetHudClass(hs, lay, panelId, lastCls.c_str(), false);
     if (!nextCls.empty())
-        lay->SetHasClass(panelId, nextCls.c_str(), true, player);
+        SetHudClass(hs, lay, panelId, nextCls.c_str(), true);
     lastCls = nextCls;
 }
 
@@ -299,7 +341,7 @@ bool UiController::OpenStudio(CCSPlayerController* player, SkinCategory cat)
     const uint16_t heldDef = GetHeldWeaponDefIndex(player);
     if (cat == SkinCategory::Weapons)
     {
-        if (heldDef > 0 && !IsKnifeDef(heldDef))
+        if (IsCatalogWeaponDef(heldDef))
         {
             state.ui.editingDefIndex = heldDef;
             state.ui.drillLevel = 1;
@@ -338,7 +380,9 @@ bool UiController::OpenStudio(CCSPlayerController* player, SkinCategory cat)
         m_studio->OpenSession(player, state);
 
     SyncStudioHud(player, state);
-    lay->SetHasClass("studio_root", "show", true, player);
+    const int hudSlot = player->GetSlot();
+    if (hudSlot >= 0 && hudSlot < 64)
+        SetHudClass(m_playerHuds[hudSlot], lay, "studio_root", "show", true);
     lay->SetInputCaptureEnabled(true, player);
     return true;
 }
@@ -361,7 +405,9 @@ void UiController::ReopenAfterPrompt(CCSPlayerController* player, PlayerSkinStat
         m_studio->OpenSession(player, state);
 
     SyncStudioHud(player, state);
-    lay->SetHasClass("studio_root", "show", true, player);
+    const int hudSlot = player->GetSlot();
+    if (hudSlot >= 0 && hudSlot < 64)
+        SetHudClass(m_playerHuds[hudSlot], lay, "studio_root", "show", true);
     lay->SetInputCaptureEnabled(true, player);
 }
 
@@ -379,11 +425,12 @@ void UiController::CloseStudio(CCSPlayerController* player)
     const int idx = player->GetSlot();
     if (idx >= 0 && idx < 64)
     {
-        if (auto* lay = m_playerHuds[idx].layout.Get())
+        auto& hs = m_playerHuds[idx];
+        if (auto* lay = hs.layout.Get())
         {
-            lay->SetHasClass("studio_root", "show", false, player);
-            lay->SetHasClass("studio_root", "orbit-active", false, player);
-            lay->SetHasClass("studio_root", "ui-hidden", false, player);
+            SetHudClass(hs, lay, "studio_root", "show", false);
+            SetHudClass(hs, lay, "studio_root", "orbit-active", false);
+            SetHudClass(hs, lay, "studio_root", "ui-hidden", false);
             lay->SetInputCaptureEnabled(false, player);
         }
     }
@@ -403,7 +450,9 @@ void UiController::OnOrbitModeExited(CCSPlayerController* player)
 
     if (CCSCustomHudLayout* lay = EnsurePlayerHud(player))
     {
-        lay->SetHasClass("studio_root", "orbit-active", false, player);
+        const int idx = player->GetSlot();
+        if (idx >= 0 && idx < 64)
+            SetHudClass(m_playerHuds[idx], lay, "studio_root", "orbit-active", false);
         lay->SetInputCaptureEnabled(true, player);
     }
     SyncStudioHud(player, *state);
@@ -551,7 +600,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
         if (state.ui.filterMode == 2 && player)
         {
             const uint16_t held = GetHeldWeaponDefIndex(player);
-            if (held > 0 && !IsKnifeDef(held))
+            if (IsCatalogWeaponDef(held))
                 defIdx = held;
         }
 
@@ -860,41 +909,41 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
     if (!lay) return;
 
     const bool isDead = m_studio ? m_studio->IsPlayerDeadPreview(player) : true;
-    lay->SetHasClass("studio_root", "is-dead", isDead, player);
-    lay->SetHasClass("studio_root", "ui-hidden", state.ui.uiHidden, player);
-    lay->SetHasClass("studio_root", "orbit-active", state.ui.orbitMode, player);
+    SetHudClass(hs, lay, "studio_root", "is-dead", isDead);
+    SetHudClass(hs, lay, "studio_root", "ui-hidden", state.ui.uiHidden);
+    SetHudClass(hs, lay, "studio_root", "orbit-active", state.ui.orbitMode);
 
     // Profile buttons
     for (int i = 0; i < kMaxProfiles; ++i)
     {
         char pid[16];
         std::snprintf(pid, sizeof(pid), "prof_%d", i);
-        lay->SetHasClass(pid, "active", (state.activeProfileSlot == i + 1), player);
+        SetHudClass(hs, lay, pid, "active", (state.activeProfileSlot == i + 1));
     }
 
     // Team toggle
-    lay->SetHasClass("team_t", "active", state.ui.editTeam == kTeamT, player);
-    lay->SetHasClass("team_ct", "active", state.ui.editTeam == kTeamCT, player);
-    lay->SetHasClass("team_both", "active", state.ui.editTeam == kTeamBoth, player);
+    SetHudClass(hs, lay, "team_t", "active", state.ui.editTeam == kTeamT);
+    SetHudClass(hs, lay, "team_ct", "active", state.ui.editTeam == kTeamCT);
+    SetHudClass(hs, lay, "team_both", "active", state.ui.editTeam == kTeamBoth);
 
     // Categories
-    lay->SetHasClass("cat_weapons", "active", state.ui.category == SkinCategory::Weapons, player);
-    lay->SetHasClass("cat_knives", "active", state.ui.category == SkinCategory::Knives, player);
-    lay->SetHasClass("cat_gloves", "active", state.ui.category == SkinCategory::Gloves, player);
-    lay->SetHasClass("cat_agents", "active", state.ui.category == SkinCategory::Agents, player);
-    lay->SetHasClass("cat_stickers", "active", state.ui.category == SkinCategory::Stickers, player);
-    lay->SetHasClass("cat_charms", "active", state.ui.category == SkinCategory::Charms, player);
+    SetHudClass(hs, lay, "cat_weapons", "active", state.ui.category == SkinCategory::Weapons);
+    SetHudClass(hs, lay, "cat_knives", "active", state.ui.category == SkinCategory::Knives);
+    SetHudClass(hs, lay, "cat_gloves", "active", state.ui.category == SkinCategory::Gloves);
+    SetHudClass(hs, lay, "cat_agents", "active", state.ui.category == SkinCategory::Agents);
+    SetHudClass(hs, lay, "cat_stickers", "active", state.ui.category == SkinCategory::Stickers);
+    SetHudClass(hs, lay, "cat_charms", "active", state.ui.category == SkinCategory::Charms);
     const bool isExtras = (state.ui.category == SkinCategory::MusicKits || state.ui.category == SkinCategory::Pins ||
                            state.ui.category == SkinCategory::Patches || state.ui.category == SkinCategory::Graffiti);
-    lay->SetHasClass("cat_extras", "active", isExtras, player);
-    lay->SetHasClass("cat_workshop", "active", state.ui.category == SkinCategory::WorkshopModels, player);
+    SetHudClass(hs, lay, "cat_extras", "active", isExtras);
+    SetHudClass(hs, lay, "cat_workshop", "active", state.ui.category == SkinCategory::WorkshopModels);
 
     // Back button & catalog header
     const bool showBack = (state.ui.drillLevel == 1) &&
                           (state.ui.category == SkinCategory::Weapons ||
                            state.ui.category == SkinCategory::Knives ||
                            state.ui.category == SkinCategory::Gloves);
-    lay->SetHasClass("btn_back", "show", showBack, player);
+    SetHudClass(hs, lay, "btn_back", "show", showBack);
 
     std::string headerText = "KATALOG";
     if (state.ui.category == SkinCategory::Weapons)
@@ -929,16 +978,16 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
     else if (state.ui.category == SkinCategory::Charms) headerText = "CHARM KATALOGU";
     else if (isExtras) headerText = "MUZIK / PIN / PATCH / GRAFITI";
     else if (state.ui.category == SkinCategory::WorkshopModels) headerText = "WORKSHOP MODELLERI";
-    lay->SetDialogVariableString("catalog_header", "text", headerText.c_str(), player);
+    SetHudVar(hs, lay, "catalog_header", "text", headerText.c_str());
 
     // Search chip
     const bool hasSearch = !state.ui.searchQuery.empty();
-    lay->SetHasClass("btn_search_clear", "show", hasSearch, player);
+    SetHudClass(hs, lay, "btn_search_clear", "show", hasSearch);
     if (hasSearch)
     {
         std::string chip = "X: " + state.ui.searchQuery;
         if (chip.size() > 14) chip = chip.substr(0, 13) + "..";
-        lay->SetDialogVariableString("search_query_lbl", "text", chip.c_str(), player);
+        SetHudVar(hs, lay, "search_query_lbl", "text", chip.c_str());
     }
 
     // Context-sensitive filter pills (flt_0..flt_4)
@@ -946,10 +995,10 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
         char btnId[16], lblId[20];
         std::snprintf(btnId, sizeof(btnId), "flt_%d", i);
         std::snprintf(lblId, sizeof(lblId), "flt_%d_lbl", i);
-        lay->SetHasClass(btnId, "show", show, player);
-        lay->SetHasClass(btnId, "active", active, player);
+        SetHudClass(hs, lay, btnId, "show", show);
+        SetHudClass(hs, lay, btnId, "active", active);
         if (show)
-            lay->SetDialogVariableString(lblId, "text", lbl, player);
+            SetHudVar(hs, lay, lblId, "text", lbl);
     };
 
     if (state.ui.category == SkinCategory::Weapons && state.ui.drillLevel == 0)
@@ -1003,29 +1052,24 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
         if (idx < entries.size())
         {
             const auto& e = entries[idx];
-            lay->SetHasClass(cardId, "show", true, player);
-            lay->SetHasClass(cardId, "selected", (static_cast<int>(idx) == state.ui.selectedItemIdx), player);
-            lay->SetHasClass(cardId, "r-covert", e.rarityClass == "r-covert", player);
-            lay->SetHasClass(cardId, "r-classified", e.rarityClass == "r-classified", player);
-            lay->SetHasClass(cardId, "r-restricted", e.rarityClass == "r-restricted", player);
-            lay->SetHasClass(cardId, "r-milspec", e.rarityClass == "r-milspec", player);
-            lay->SetHasClass(cardId, "r-gold", e.rarityClass == "r-gold", player);
-            lay->SetHasClass(cardId, "r-common", e.rarityClass == "r-common", player);
-            lay->SetHasClass(badgeId, "show", e.equipped, player);
-            lay->SetDialogVariableString(wLbl, "text", e.title.c_str(), player);
-            lay->SetDialogVariableString(sLbl, "text", e.subtitle.c_str(), player);
-            ApplyIconClass(lay, player, iconId, hs.lastCardIconClass[i], e.iconClass);
+            SetHudClass(hs, lay, cardId, "show", true);
+            SetHudClass(hs, lay, cardId, "selected", (static_cast<int>(idx) == state.ui.selectedItemIdx));
+            ApplyIconClass(hs, lay, cardId, hs.lastCardRarityClass[i], e.rarityClass);
+            SetHudClass(hs, lay, badgeId, "show", e.equipped);
+            SetHudVar(hs, lay, wLbl, "text", e.title.c_str());
+            SetHudVar(hs, lay, sLbl, "text", e.subtitle.c_str());
+            ApplyIconClass(hs, lay, iconId, hs.lastCardIconClass[i], e.iconClass);
         }
         else
         {
-            lay->SetHasClass(cardId, "show", false, player);
-            ApplyIconClass(lay, player, iconId, hs.lastCardIconClass[i], "");
+            SetHudClass(hs, lay, cardId, "show", false);
+            ApplyIconClass(hs, lay, iconId, hs.lastCardIconClass[i], "");
         }
     }
 
     char pageBuf[32];
     std::snprintf(pageBuf, sizeof(pageBuf), "%d / %d", state.ui.page + 1, totalPages);
-    lay->SetDialogVariableString("page_label", "text", pageBuf, player);
+    SetHudVar(hs, lay, "page_label", "text", pageBuf);
 
     // Inspector header & tabs
     std::string inspTitle = "OZELLESTIRME";
@@ -1055,138 +1099,145 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             inspTitle = (wd ? wd->displayName : "Silah") + (pk ? (" | " + pk->displayName) : " | Desensiz");
         }
     }
-    lay->SetDialogVariableString("inspector_title", "text", inspTitle.c_str(), player);
+    SetHudVar(hs, lay, "inspector_title", "text", inspTitle.c_str());
 
-    lay->SetHasClass("tab_general", "active", state.ui.inspectorTab == StudioInspectorTab::General, player);
-    lay->SetHasClass("tab_stickers", "active", state.ui.inspectorTab == StudioInspectorTab::Stickers, player);
-    lay->SetHasClass("tab_charm", "active", state.ui.inspectorTab == StudioInspectorTab::Charm, player);
-    lay->SetHasClass("panel_general", "show", state.ui.inspectorTab == StudioInspectorTab::General, player);
-    lay->SetHasClass("panel_stickers", "show", state.ui.inspectorTab == StudioInspectorTab::Stickers, player);
-    lay->SetHasClass("panel_charm", "show", state.ui.inspectorTab == StudioInspectorTab::Charm, player);
-
-    // Float & Seed (supports Weapons or Knives/Gloves when active!)
-    const float activeWear = (state.ui.category == SkinCategory::Knives) ? state.ui.draftExtras.knifeWear
-                           : (state.ui.category == SkinCategory::Gloves) ? state.ui.draftExtras.gloveWear
-                                                                         : state.ui.draftWeapon.wear;
-    const int32_t activeSeed = (state.ui.category == SkinCategory::Knives) ? state.ui.draftExtras.knifeSeed
-                             : (state.ui.category == SkinCategory::Gloves) ? state.ui.draftExtras.gloveSeed
-                                                                           : state.ui.draftWeapon.seed;
-    const bool activeStatTrak = (state.ui.category == SkinCategory::Knives) ? state.ui.draftExtras.knifeStatTrak
-                                                                            : state.ui.draftWeapon.statTrakEnabled;
-    const char* activeNameTag = (state.ui.category == SkinCategory::Knives) ? state.ui.draftExtras.knifeNameTag
-                                                                            : state.ui.draftWeapon.nameTag;
+    SetHudClass(hs, lay, "tab_general", "active", state.ui.inspectorTab == StudioInspectorTab::General);
+    SetHudClass(hs, lay, "tab_stickers", "active", state.ui.inspectorTab == StudioInspectorTab::Stickers);
+    SetHudClass(hs, lay, "tab_charm", "active", state.ui.inspectorTab == StudioInspectorTab::Charm);
+    SetHudClass(hs, lay, "panel_general", "show", state.ui.inspectorTab == StudioInspectorTab::General);
+    SetHudClass(hs, lay, "panel_stickers", "show", state.ui.inspectorTab == StudioInspectorTab::Stickers);
+    SetHudClass(hs, lay, "panel_charm", "show", state.ui.inspectorTab == StudioInspectorTab::Charm);
 
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.4f (%s)", activeWear, WearTierLabel(activeWear));
-    lay->SetDialogVariableString("float_val", "text", buf, player);
-    const int floatFill = std::clamp(static_cast<int>(std::round(activeWear * 20.0f)), 1, 20);
-    for (int i = 0; i < 20; ++i)
+    if (state.ui.inspectorTab == StudioInspectorTab::General)
     {
-        char seg[20];
-        std::snprintf(seg, sizeof(seg), "float_seg_%d", i);
-        lay->SetHasClass(seg, "filled", i < floatFill, player);
-    }
+        // Float & Seed (supports Weapons or Knives/Gloves when active!)
+        const float activeWear = (state.ui.category == SkinCategory::Knives) ? state.ui.draftExtras.knifeWear
+                               : (state.ui.category == SkinCategory::Gloves) ? state.ui.draftExtras.gloveWear
+                                                                             : state.ui.draftWeapon.wear;
+        const int32_t activeSeed = (state.ui.category == SkinCategory::Knives) ? state.ui.draftExtras.knifeSeed
+                                 : (state.ui.category == SkinCategory::Gloves) ? state.ui.draftExtras.gloveSeed
+                                                                               : state.ui.draftWeapon.seed;
+        const bool activeStatTrak = (state.ui.category == SkinCategory::Knives) ? state.ui.draftExtras.knifeStatTrak
+                                                                                : state.ui.draftWeapon.statTrakEnabled;
+        const char* activeNameTag = (state.ui.category == SkinCategory::Knives) ? state.ui.draftExtras.knifeNameTag
+                                                                                : state.ui.draftWeapon.nameTag;
 
-    std::snprintf(buf, sizeof(buf), "%d", activeSeed);
-    lay->SetDialogVariableString("seed_val", "text", buf, player);
-    const int seedFill = std::clamp(static_cast<int>(std::round((static_cast<float>(activeSeed) / 1000.0f) * 19.0f)), 0, 19);
-    for (int i = 0; i < 20; ++i)
-    {
-        char seg[20];
-        std::snprintf(seg, sizeof(seg), "seed_seg_%d", i);
-        lay->SetHasClass(seg, "filled", i <= seedFill, player);
-    }
-
-    lay->SetHasClass("btn_stattrak", "active", activeStatTrak, player);
-    lay->SetDialogVariableString("nametag_val", "text", activeNameTag[0] ? activeNameTag : "NameTag: Yok", player);
-
-    // Sticker slot & preview
-    for (int i = 0; i < 5; ++i)
-    {
-        char sl[12];
-        std::snprintf(sl, sizeof(sl), "slot_%d", i);
-        lay->SetHasClass(sl, "active", state.ui.activeStickerSlot == i, player);
-    }
-    const auto& curSt = state.ui.draftWeapon.stickers[state.ui.activeStickerSlot];
-    std::string stName = "Bos Slot";
-    std::string stIcon;
-    if (curSt.id > 0 && m_catalog)
-    {
-        if (const auto* stDef = m_catalog->FindSticker(curSt.id))
+        std::snprintf(buf, sizeof(buf), "%.4f (%s)", activeWear, WearTierLabel(activeWear));
+        SetHudVar(hs, lay, "float_val", "text", buf);
+        const int floatFill = std::clamp(static_cast<int>(std::round(activeWear * 20.0f)), 1, 20);
+        for (int i = 0; i < 20; ++i)
         {
-            stName = stDef->displayName;
-            stIcon = EconCatalog::ComputeEconCssClass(stDef->imageKey);
+            char seg[20];
+            std::snprintf(seg, sizeof(seg), "float_seg_%d", i);
+            SetHudClass(hs, lay, seg, "filled", i < floatFill);
         }
-        else
+
+        std::snprintf(buf, sizeof(buf), "%d", activeSeed);
+        SetHudVar(hs, lay, "seed_val", "text", buf);
+        const int seedFill = std::clamp(static_cast<int>(std::round((static_cast<float>(activeSeed) / 1000.0f) * 19.0f)), 0, 19);
+        for (int i = 0; i < 20; ++i)
         {
-            stName = "Sticker #" + std::to_string(curSt.id);
+            char seg[20];
+            std::snprintf(seg, sizeof(seg), "seed_seg_%d", i);
+            SetHudClass(hs, lay, seg, "filled", i <= seedFill);
         }
+
+        SetHudClass(hs, lay, "btn_stattrak", "active", activeStatTrak);
+        SetHudVar(hs, lay, "nametag_val", "text", activeNameTag[0] ? activeNameTag : "NameTag: Yok");
     }
-    lay->SetDialogVariableString("st_cur_name", "text", stName.c_str(), player);
-    ApplyIconClass(lay, player, "st_cur_icon", hs.lastStickerIconClass, stIcon);
-
-    std::snprintf(buf, sizeof(buf), "%.2f", curSt.offsetX);
-    lay->SetDialogVariableString("st_x_val", "text", buf, player);
-    std::snprintf(buf, sizeof(buf), "%.2f", curSt.offsetY);
-    lay->SetDialogVariableString("st_y_val", "text", buf, player);
-    std::snprintf(buf, sizeof(buf), "%.0f deg", curSt.rotation);
-    lay->SetDialogVariableString("st_rot_val", "text", buf, player);
-    std::snprintf(buf, sizeof(buf), "%.2fx", curSt.scale);
-    lay->SetDialogVariableString("st_scale_val", "text", buf, player);
-    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::round(curSt.wear * 100.0f)));
-    lay->SetDialogVariableString("st_wear_val", "text", buf, player);
-
-    const int stXIdx = std::clamp(static_cast<int>(std::round((curSt.offsetX + 0.5f) * 15.0f)), 0, 15);
-    const int stYIdx = std::clamp(static_cast<int>(std::round((curSt.offsetY + 0.5f) * 11.0f)), 0, 11);
-    const int stRotIdx = std::clamp(static_cast<int>(curSt.rotation / 15.0f), 0, 23);
-    const int stScaleIdx = std::clamp(static_cast<int>(std::round((curSt.scale - 0.6f) / 0.1f)), 0, 9);
-    const int stWearIdx = std::clamp(static_cast<int>(std::round(curSt.wear * 9.0f)), 0, 9);
-
-    for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "st_x_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stXIdx, player); }
-    for (int i = 0; i < 12; ++i) { std::snprintf(buf, sizeof(buf), "st_y_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stYIdx, player); }
-    for (int i = 0; i < 24; ++i) { std::snprintf(buf, sizeof(buf), "st_rot_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stRotIdx, player); }
-    for (int i = 0; i < 10; ++i) { std::snprintf(buf, sizeof(buf), "st_scale_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stScaleIdx, player); }
-    for (int i = 0; i < 10; ++i) { std::snprintf(buf, sizeof(buf), "st_wear_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stWearIdx, player); }
-
-    // Charm preview & sliders
-    const auto& ch = state.ui.draftWeapon.charm;
-    std::string chName = "Charm Yok";
-    std::string chIcon;
-    if (ch.id > 0 && m_catalog)
+    else if (state.ui.inspectorTab == StudioInspectorTab::Stickers)
     {
-        if (const auto* chDef = m_catalog->FindCharm(ch.id))
+        // Sticker slot & preview
+        for (int i = 0; i < 5; ++i)
         {
-            chName = chDef->displayName;
-            chIcon = EconCatalog::ComputeEconCssClass(chDef->imageKey);
+            char sl[12];
+            std::snprintf(sl, sizeof(sl), "slot_%d", i);
+            SetHudClass(hs, lay, sl, "active", state.ui.activeStickerSlot == i);
         }
-        else
+        const auto& curSt = state.ui.draftWeapon.stickers[state.ui.activeStickerSlot];
+        std::string stName = "Bos Slot";
+        std::string stIcon;
+        if (curSt.id > 0 && m_catalog)
         {
-            chName = "Charm #" + std::to_string(ch.id);
+            if (const auto* stDef = m_catalog->FindSticker(curSt.id))
+            {
+                stName = stDef->displayName;
+                stIcon = EconCatalog::ComputeEconCssClass(stDef->imageKey);
+            }
+            else
+            {
+                stName = "Sticker #" + std::to_string(curSt.id);
+            }
         }
+        SetHudVar(hs, lay, "st_cur_name", "text", stName.c_str());
+        ApplyIconClass(hs, lay, "st_cur_icon", hs.lastStickerIconClass, stIcon);
+
+        std::snprintf(buf, sizeof(buf), "%.2f", curSt.offsetX);
+        SetHudVar(hs, lay, "st_x_val", "text", buf);
+        std::snprintf(buf, sizeof(buf), "%.2f", curSt.offsetY);
+        SetHudVar(hs, lay, "st_y_val", "text", buf);
+        std::snprintf(buf, sizeof(buf), "%.0f deg", curSt.rotation);
+        SetHudVar(hs, lay, "st_rot_val", "text", buf);
+        std::snprintf(buf, sizeof(buf), "%.2fx", curSt.scale);
+        SetHudVar(hs, lay, "st_scale_val", "text", buf);
+        std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::round(curSt.wear * 100.0f)));
+        SetHudVar(hs, lay, "st_wear_val", "text", buf);
+
+        const int stXIdx = std::clamp(static_cast<int>(std::round((curSt.offsetX + 0.5f) * 15.0f)), 0, 15);
+        const int stYIdx = std::clamp(static_cast<int>(std::round((curSt.offsetY + 0.5f) * 11.0f)), 0, 11);
+        const int stRotIdx = std::clamp(static_cast<int>(curSt.rotation / 15.0f), 0, 23);
+        const int stScaleIdx = std::clamp(static_cast<int>(std::round((curSt.scale - 0.6f) / 0.1f)), 0, 9);
+        const int stWearIdx = std::clamp(static_cast<int>(std::round(curSt.wear * 9.0f)), 0, 9);
+
+        for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "st_x_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= stXIdx); }
+        for (int i = 0; i < 12; ++i) { std::snprintf(buf, sizeof(buf), "st_y_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= stYIdx); }
+        for (int i = 0; i < 24; ++i) { std::snprintf(buf, sizeof(buf), "st_rot_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= stRotIdx); }
+        for (int i = 0; i < 10; ++i) { std::snprintf(buf, sizeof(buf), "st_scale_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= stScaleIdx); }
+        for (int i = 0; i < 10; ++i) { std::snprintf(buf, sizeof(buf), "st_wear_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= stWearIdx); }
     }
-    lay->SetDialogVariableString("ch_cur_name", "text", chName.c_str(), player);
-    ApplyIconClass(lay, player, "ch_cur_icon", hs.lastCharmIconClass, chIcon);
+    else if (state.ui.inspectorTab == StudioInspectorTab::Charm)
+    {
+        // Charm preview & sliders
+        const auto& ch = state.ui.draftWeapon.charm;
+        std::string chName = "Charm Yok";
+        std::string chIcon;
+        if (ch.id > 0 && m_catalog)
+        {
+            if (const auto* chDef = m_catalog->FindCharm(ch.id))
+            {
+                chName = chDef->displayName;
+                chIcon = EconCatalog::ComputeEconCssClass(chDef->imageKey);
+            }
+            else
+            {
+                chName = "Charm #" + std::to_string(ch.id);
+            }
+        }
+        SetHudVar(hs, lay, "ch_cur_name", "text", chName.c_str());
+        ApplyIconClass(hs, lay, "ch_cur_icon", hs.lastCharmIconClass, chIcon);
 
-    std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetX);
-    lay->SetDialogVariableString("ch_x_val", "text", buf, player);
-    std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetY);
-    lay->SetDialogVariableString("ch_y_val", "text", buf, player);
-    std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetZ);
-    lay->SetDialogVariableString("ch_z_val", "text", buf, player);
-    std::snprintf(buf, sizeof(buf), "%u", ch.seed);
-    lay->SetDialogVariableString("ch_seed_val", "text", buf, player);
+        std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetX);
+        SetHudVar(hs, lay, "ch_x_val", "text", buf);
+        std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetY);
+        SetHudVar(hs, lay, "ch_y_val", "text", buf);
+        std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetZ);
+        SetHudVar(hs, lay, "ch_z_val", "text", buf);
+        std::snprintf(buf, sizeof(buf), "%u", ch.seed);
+        SetHudVar(hs, lay, "ch_seed_val", "text", buf);
 
-    const int chXIdx = std::clamp(static_cast<int>(std::round((ch.offsetX + 0.5f) * 15.0f)), 0, 15);
-    const int chYIdx = std::clamp(static_cast<int>(std::round((ch.offsetY + 0.5f) * 11.0f)), 0, 11);
-    const int chZIdx = std::clamp(static_cast<int>(std::round((ch.offsetZ + 0.5f) * 10.0f)), 0, 10);
-    const int chSeedIdx = std::clamp(static_cast<int>(std::round((static_cast<float>(ch.seed) / 99999.0f) * 15.0f)), 0, 15);
-    for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "ch_x_seg_%d", i); lay->SetHasClass(buf, "filled", i <= chXIdx, player); }
-    for (int i = 0; i < 12; ++i) { std::snprintf(buf, sizeof(buf), "ch_y_seg_%d", i); lay->SetHasClass(buf, "filled", i <= chYIdx, player); }
-    for (int i = 0; i < 11; ++i) { std::snprintf(buf, sizeof(buf), "ch_z_seg_%d", i); lay->SetHasClass(buf, "filled", i <= chZIdx, player); }
-    for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "ch_seed_seg_%d", i); lay->SetHasClass(buf, "filled", i <= chSeedIdx, player); }
+        const int chXIdx = std::clamp(static_cast<int>(std::round((ch.offsetX + 0.5f) * 15.0f)), 0, 15);
+        const int chYIdx = std::clamp(static_cast<int>(std::round((ch.offsetY + 0.5f) * 11.0f)), 0, 11);
+        const int chZIdx = std::clamp(static_cast<int>(std::round((ch.offsetZ + 0.5f) * 10.0f)), 0, 10);
+        const int chSeedIdx = std::clamp(static_cast<int>(std::round((static_cast<float>(ch.seed) / 99999.0f) * 15.0f)), 0, 15);
+        for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "ch_x_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= chXIdx); }
+        for (int i = 0; i < 12; ++i) { std::snprintf(buf, sizeof(buf), "ch_y_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= chYIdx); }
+        for (int i = 0; i < 11; ++i) { std::snprintf(buf, sizeof(buf), "ch_z_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= chZIdx); }
+        for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "ch_seed_seg_%d", i); SetHudClass(hs, lay, buf, "filled", i <= chSeedIdx); }
+    }
 
-    lay->SetHasClass("btn_view_mode", "active", state.ui.firstPersonMode, player);
-    lay->SetHasClass("btn_orbit", "active", state.ui.orbitMode, player);
+    SetHudClass(hs, lay, "btn_view_mode", "active", state.ui.firstPersonMode);
+    SetHudClass(hs, lay, "btn_orbit", "active", state.ui.orbitMode);
 }
 
 void UiController::HandleHudClick(CCSPlayerController* player, const char* panelId)
@@ -1266,9 +1317,10 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
         const int slotIdx = player->GetSlot();
         if (slotIdx >= 0 && slotIdx < 64)
         {
-            if (auto* lay = m_playerHuds[slotIdx].layout.Get())
+            auto& hs = m_playerHuds[slotIdx];
+            if (auto* lay = hs.layout.Get())
             {
-                lay->SetHasClass("studio_root", "show", false, player);
+                SetHudClass(hs, lay, "studio_root", "show", false);
                 lay->SetInputCaptureEnabled(false, player);
             }
         }
@@ -1427,7 +1479,9 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
             m_studio->SetOrbitMode(player, *state, true);
             if (auto* lay = EnsurePlayerHud(player))
             {
-                lay->SetHasClass("studio_root", "orbit-active", true, player);
+                const int slotIdx = player->GetSlot();
+                if (slotIdx >= 0 && slotIdx < 64)
+                    SetHudClass(m_playerHuds[slotIdx], lay, "studio_root", "orbit-active", true);
                 lay->SetInputCaptureEnabled(false, player);
             }
         }
@@ -1486,9 +1540,10 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
         const int slotIdx = player->GetSlot();
         if (slotIdx >= 0 && slotIdx < 64)
         {
-            if (auto* lay = m_playerHuds[slotIdx].layout.Get())
+            auto& hs = m_playerHuds[slotIdx];
+            if (auto* lay = hs.layout.Get())
             {
-                lay->SetHasClass("studio_root", "show", false, player);
+                SetHudClass(hs, lay, "studio_root", "show", false);
                 lay->SetInputCaptureEnabled(false, player);
             }
         }
@@ -1592,7 +1647,7 @@ void UiController::OpenHtmlMenu(CCSPlayerController* player, SkinCategory cat)
     auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), UiMode::Html);
     state.ui.category = cat;
     const uint16_t held = GetHeldWeaponDefIndex(player);
-    if (held > 0 && !IsKnifeDef(held))
+    if (IsCatalogWeaponDef(held))
     {
         state.ui.editingDefIndex = held;
         state.ui.drillLevel = 1;
@@ -1815,7 +1870,7 @@ void UiController::CmdOpenStudio(const Source2ModCommandContext& ctx, const Sour
         if (state)
         {
             const uint16_t held = GetHeldWeaponDefIndex(player);
-            if (held > 0 && !IsKnifeDef(held))
+            if (IsCatalogWeaponDef(held))
                 state->ui.editingDefIndex = held;
             LoadDraftFromProfile(player, *state);
             state->ui.draftWeapon.charm.seed = static_cast<uint32_t>(std::clamp(std::atoi(args.Arg(2)), 1, 99999));
@@ -1837,7 +1892,7 @@ void UiController::CmdSetFloat(const Source2ModCommandContext& ctx, const Source
     auto* state = m_storage->GetPlayerState(player->GetSteamID());
     if (!state) return;
     const uint16_t held = GetHeldWeaponDefIndex(player);
-    if (held > 0 && !IsKnifeDef(held))
+    if (IsCatalogWeaponDef(held))
         state->ui.editingDefIndex = held;
     LoadDraftFromProfile(player, *state);
     state->ui.draftWeapon.wear = std::clamp(std::strtof(args.Arg(1), nullptr), 0.0001f, 1.0f);
@@ -1854,7 +1909,7 @@ void UiController::CmdSetSeed(const Source2ModCommandContext& ctx, const Source2
     auto* state = m_storage->GetPlayerState(player->GetSteamID());
     if (!state) return;
     const uint16_t held = GetHeldWeaponDefIndex(player);
-    if (held > 0 && !IsKnifeDef(held))
+    if (IsCatalogWeaponDef(held))
         state->ui.editingDefIndex = held;
     LoadDraftFromProfile(player, *state);
     state->ui.draftWeapon.seed = std::clamp(std::atoi(args.Arg(1)), 0, 1000);
@@ -1870,7 +1925,7 @@ void UiController::CmdSetNameTag(const Source2ModCommandContext& ctx, const Sour
     if (!state) return;
 
     const uint16_t held = GetHeldWeaponDefIndex(player);
-    if (held > 0 && !IsKnifeDef(held))
+    if (IsCatalogWeaponDef(held))
         state->ui.editingDefIndex = held;
     LoadDraftFromProfile(player, *state);
     std::snprintf(state->ui.draftWeapon.nameTag, sizeof(state->ui.draftWeapon.nameTag), "%s", args.ArgC() >= 2 ? args.ArgS() : "");

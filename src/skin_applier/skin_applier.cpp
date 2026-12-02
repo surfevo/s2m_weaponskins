@@ -82,6 +82,14 @@ std::string CurrentMapName()
     return m ? std::string(m) : std::string();
 }
 
+void ClearAttributeList(CAttributeList& list)
+{
+    if (const auto manip = list.m_Attributes.GetManipulator())
+    {
+        manip(SCHEMA_COLLECTION_MANIPULATOR_ACTION_SET_COUNT, &list.m_Attributes(), 0, 0);
+    }
+}
+
 } // namespace
 
 void SkinApplier::Initialize(ConfigManager* config,
@@ -238,8 +246,8 @@ void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ,
     econ->m_OriginalOwnerXuidHigh = static_cast<uint32_t>(steamId64 >> 32);
 
     // Clear existing dynamic/item attributes so cleared stickers/charms/StatTrak don't linger
-    item.m_AttributeList().m_Attributes().RemoveAll();
-    item.m_NetworkedDynamicAttributes().m_Attributes().RemoveAll();
+    ClearAttributeList(item.m_AttributeList());
+    ClearAttributeList(item.m_NetworkedDynamicAttributes());
 
     auto setAttr = [&](const char* name, float val) {
         item.m_AttributeList().SetOrAddAttributeValueByName(name, val);
@@ -332,7 +340,8 @@ void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ,
     econ->m_flFallbackWear.NetworkStateChanged();
     econ->m_nFallbackStatTrak.NetworkStateChanged();
 
-    econ->AcceptInput("SetBodygroup", nullptr, nullptr, useLegacyModel ? "body,1" : "body,0");
+    if (cfg.paintKit > 0 || useLegacyModel)
+        econ->SetBodyGroupByName("body", useLegacyModel ? 1 : 0);
 }
 
 bool SkinApplier::ApplyWeaponSkin(CCSPlayerController* player, CBasePlayerWeapon* weapon, const WeaponSkinConfig& cfg)
@@ -623,8 +632,8 @@ void SkinApplier::ApplyGloves(CCSPlayerController* player, bool forceReset)
     if (!equipped && !forceReset && !gloves.m_bInitialized())
         return;
 
-    gloves.m_AttributeList().m_Attributes().RemoveAll();
-    gloves.m_NetworkedDynamicAttributes().m_Attributes().RemoveAll();
+    ClearAttributeList(gloves.m_AttributeList());
+    ClearAttributeList(gloves.m_NetworkedDynamicAttributes());
 
     if (equipped)
     {

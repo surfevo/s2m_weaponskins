@@ -73,7 +73,7 @@ private:
     StudioPreviewMode ResolveDesiredMode(CCSPlayerController* player, const PlayerSkinState& state) const;
     void DestroyPreviewEntities(int idx);
     void RestorePlayerCamera(CCSPlayerController* player);
-    void EnsureCameraEntity(CCSPlayerController* player, int idx);
+    bool EnsureCameraEntity(CCSPlayerController* player, int idx);
     void RespawnShowcaseWeapon(CCSPlayerController* player, int idx, const PlayerSkinState& state);
     void PositionShowcaseAndCamera(CCSPlayerController* player, int idx, const PlayerSkinState& state);
     WeaponSkinConfig BuildActiveShowcaseConfig(const PlayerSkinState& state, uint16_t& outDefIndex, bool& outIsKnife) const;
@@ -81,6 +81,7 @@ private:
     struct ActivePreview
     {
         bool active = false;
+        uint32_t sessionGen = 0;
         StudioPreviewMode mode = StudioPreviewMode::None;
         bool orbitMode = false;
         bool hasLastCmdAngles = false;

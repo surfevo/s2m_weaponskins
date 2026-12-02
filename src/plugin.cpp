@@ -273,9 +273,7 @@ void S2MWeaponSkinsPlugin::RegisterPrecacheSystem()
         [this](const EventBuildGameSessionManifest_t* msg) {
             if (!msg || !msg->m_pResourceManifest) return;
             m_precachedModels.clear();
-            size_t skipped = 0;
-            for (const auto& path : m_catalog.GetAllPrecacheModelPaths())
-            {
+            auto precacheIfAvailable = [&](const std::string& path) {
                 const bool exists = !m_vpkFs ||
                                     m_vpkFs->FileExists((path + "_c").c_str(), "GAME") ||
                                     m_vpkFs->FileExists(path.c_str(), "GAME");
@@ -283,12 +281,18 @@ void S2MWeaponSkinsPlugin::RegisterPrecacheSystem()
                 {
                     msg->m_pResourceManifest->AddResource(path.c_str());
                     m_precachedModels.insert(path);
+                    return true;
                 }
-                else
-                {
+                return false;
+            };
+
+            size_t skipped = 0;
+            for (const auto& path : m_catalog.GetAllPrecacheModelPaths())
+            {
+                if (!precacheIfAvailable(path))
                     ++skipped;
-                }
             }
+            precacheIfAvailable("models/chicken/chicken.vmdl");
             if (skipped > 0)
                 SOURCE2MOD_LOG("Precache: %zu model yuklenmedi (VPK/diskte bulunamadi).\n", skipped);
         });

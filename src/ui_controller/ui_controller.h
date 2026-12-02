@@ -17,6 +17,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class CCSPlayerController;
@@ -69,14 +70,20 @@ private:
     {
         CHandle<CCSCustomHudLayout> layout;
         std::array<std::string, 12> lastCardIconClass{};
+        std::array<std::string, 12> lastCardRarityClass{};
         std::string lastStickerIconClass;
         std::string lastCharmIconClass;
+        std::unordered_map<std::string, bool> classCache;
+        std::unordered_map<std::string, std::string> varCache;
     };
 
+    bool IsCatalogWeaponDef(uint16_t defIndex) const;
     CCSCustomHudLayout* EnsurePlayerHud(CCSPlayerController* player);
     void DestroyPlayerHud(int slotIdx);
-    void ApplyIconClass(CCSCustomHudLayout* lay,
-                        CCSPlayerController* player,
+    void SetHudClass(PlayerHudSlot& hs, CCSCustomHudLayout* lay, const char* panelId, const char* cls, bool hasClass);
+    void SetHudVar(PlayerHudSlot& hs, CCSCustomHudLayout* lay, const char* panelId, const char* varName, const char* value);
+    void ApplyIconClass(PlayerHudSlot& hs,
+                        CCSCustomHudLayout* lay,
                         const char* panelId,
                         std::string& lastCls,
                         const std::string& nextCls);

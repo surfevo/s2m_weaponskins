@@ -70,7 +70,7 @@
 			</Panel>
 
 			<!-- RESTORE UI BUTTON WHEN HIDDEN -->
-			<Button id="btn_show_ui" class="restore-ui-btn" hittest="true">
+			<Button id="btn_show_ui" class="restore-ui-btn">
 				<Label text="UI Goster" />
 			</Button>
 
