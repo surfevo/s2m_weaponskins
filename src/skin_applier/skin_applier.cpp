@@ -1,6 +1,7 @@
 #include "skin_applier.h"
 
 #include <source2mod/ISource2ModPlugin.h>
+#include <source2mod/ISource2ModScheduler.h>
 #include <source2mod/sdk/schema/classes/CAttributeContainer.h>
 #include <source2mod/sdk/schema/classes/CAttributeList.h>
 #include <source2mod/sdk/schema/classes/CBasePlayerWeapon.h>
@@ -15,9 +16,11 @@
 #include <source2mod/sdk/schema/classes/CPlayerSprayDecal.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <random>
 
 SOURCE2MOD_GLOBALVARS();
@@ -33,12 +36,42 @@ uint32_t AccountIdFromSteam64(uint64_t steamId64)
     return static_cast<uint32_t>(steamId64 & 0xFFFFFFFFULL);
 }
 
+uint64_t NextRandomItemId()
+{
+    static thread_local std::mt19937_64 rng{ std::random_device{}() };
+    std::uniform_int_distribution<uint64_t> dist(1ULL, static_cast<uint64_t>(std::numeric_limits<int64_t>::max()));
+    return dist(rng);
+}
+
+float FloatFromUint32Bits(uint32_t bits)
+{
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof(float));
+    return f;
+}
+
+bool EqualsIgnoreCase(std::string_view a, std::string_view b)
+{
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+    {
+        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+            return false;
+    }
+    return true;
+}
+
 int NormalizeCsTeam(SharedTeams_t team)
 {
     const int t = static_cast<int>(team);
     if (t == kTeamT || t == kTeamCT)
         return t;
     return kTeamT;
+}
+
+bool IsKnifeDef(uint16_t defIndex)
+{
+    return defIndex == 42 || defIndex == 59 || (defIndex >= 500 && defIndex < 5000);
 }
 
 std::string CurrentMapName()
@@ -51,11 +84,12 @@ std::string CurrentMapName()
 
 } // namespace
 
-void SkinApplier::Initialize(ConfigManager* config, EconCatalog* catalog, StorageManager* storage)
+void SkinApplier::Initialize(ConfigManager* config, EconCatalog* catalog, StorageManager* storage, PreviewCheckFn isPreviewEntity)
 {
     m_config = config;
     m_catalog = catalog;
     m_storage = storage;
+    m_isPreviewEntity = std::move(isPreviewEntity);
 
     if (g_pSource2ModEntities && !m_listenerAdded)
     {
@@ -99,42 +133,62 @@ void SkinApplier::Shutdown()
         if (m_hRoundMvp) g_pSource2ModEvents->UnhookGameEvent(m_hRoundMvp);
     }
     m_hPlayerSpawn = m_hRoundStart = m_hPlayerDeath = m_hRoundMvp = 0;
+    m_regivingIndices.clear();
+    m_defaultAgentModels.clear();
 }
 
 void SkinApplier::OnEntityCreated(CEntityInstance* pEntity)
 {
-    // Zero-flicker: weapons are finalized right on spawn once owner handle is bound.
-    (void)pEntity;
-}
-
-void SkinApplier::OnEntitySpawned(CEntityInstance* pEntity)
-{
-    if (!pEntity || !pEntity->m_pEntity)
+    if (!pEntity || !pEntity->m_pEntity || !g_pSource2ModScheduler)
         return;
 
     const char* designer = pEntity->GetClassname();
     if (!designer || std::strncmp(designer, "weapon_", 7) != 0)
         return;
 
+    if (m_isPreviewEntity && m_isPreviewEntity(pEntity))
+        return;
+
     auto* weapon = reinterpret_cast<CBasePlayerWeapon*>(pEntity);
-    CBaseEntity* ownerEnt = weapon->m_hOwnerEntity().Get();
-    if (!ownerEnt)
-        return;
+    const CHandle<CBasePlayerWeapon> hWeapon = weapon->GetHandle();
+    g_pSource2ModScheduler->NextFrame([this, hWeapon]() {
+        auto* w = hWeapon.Get();
+        if (!w || !w->m_pEntity)
+            return;
 
-    CCSPlayerPawn* pawn = ownerEnt->IsPlayerPawn();
-    if (!pawn)
-        return;
+        if (m_isPreviewEntity && m_isPreviewEntity(w))
+            return;
 
-    CCSPlayerController* controller = pawn->GetController();
-    if (!controller || controller->IsBot())
-        return;
+        const int entIdx = w->GetEntityIndex().Get();
+        if (m_regivingIndices.erase(entIdx) > 0)
+            return;
 
-    ApplyForPlayerWeapon(controller, weapon);
+        CBaseEntity* ownerEnt = w->m_hOwnerEntity().Get();
+        if (!ownerEnt)
+            return;
+
+        CCSPlayerPawn* pawn = ownerEnt->IsPlayerPawn();
+        if (!pawn)
+            return;
+
+        CCSPlayerController* controller = pawn->GetController();
+        if (!controller || controller->IsBot())
+            return;
+
+        ApplyForPlayerWeapon(controller, w);
+    });
+}
+
+void SkinApplier::OnEntitySpawned(CEntityInstance* pEntity)
+{
+    (void)pEntity;
 }
 
 void SkinApplier::OnEntityDeleted(CEntityInstance* pEntity)
 {
-    (void)pEntity;
+    if (!pEntity || !pEntity->m_pEntity)
+        return;
+    m_regivingIndices.erase(pEntity->GetEntityIndex().Get());
 }
 
 const WeaponSkinConfig* SkinApplier::ResolveWeaponConfig(PlayerSkinState& state, int team, uint16_t defIndex) const
@@ -150,7 +204,11 @@ const WeaponSkinConfig* SkinApplier::ResolveWeaponConfig(PlayerSkinState& state,
     return nullptr;
 }
 
-void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ, uint32_t accountId, const WeaponSkinConfig& cfg)
+void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ,
+                                              uint32_t accountId,
+                                              uint64_t steamId64,
+                                              const WeaponSkinConfig& cfg,
+                                              bool useLegacyModel)
 {
     if (!econ)
         return;
@@ -158,40 +216,59 @@ void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ, uint32_t accoun
     CEconItemView& item = econ->m_AttributeManager().m_Item();
 
     if (cfg.defIndex > 0)
+    {
         item.m_iItemDefinitionIndex = cfg.defIndex;
+        item.m_iItemDefinitionIndex.NetworkStateChanged();
+    }
 
-    item.m_iItemIDHigh = ~0u;
-    item.m_iItemIDLow = static_cast<uint32_t>((cfg.defIndex << 16) ^ static_cast<uint32_t>(cfg.paintKit));
+    const uint64_t itemId = NextRandomItemId();
+    item.m_iItemID = itemId;
+    item.m_iItemIDLow = static_cast<uint32_t>(itemId & 0xFFFFFFFFULL);
+    item.m_iItemIDHigh = static_cast<uint32_t>(itemId >> 32);
     item.m_iAccountID = accountId;
     item.m_bInitialized = true;
+    item.m_iEntityQuality = cfg.statTrakEnabled ? 9 : 4;
 
-    econ->m_OriginalOwnerXuidLow = accountId;
-    econ->m_OriginalOwnerXuidHigh = 0;
+    econ->m_OriginalOwnerXuidLow = static_cast<uint32_t>(steamId64 & 0xFFFFFFFFULL);
+    econ->m_OriginalOwnerXuidHigh = static_cast<uint32_t>(steamId64 >> 32);
 
+    // Clear existing dynamic/item attributes so cleared stickers/charms/StatTrak don't linger
+    item.m_AttributeList().m_Attributes().RemoveAll();
+    item.m_NetworkedDynamicAttributes().m_Attributes().RemoveAll();
+
+    auto setAttr = [&](const char* name, float val) {
+        item.m_AttributeList().SetOrAddAttributeValueByName(name, val);
+        item.m_NetworkedDynamicAttributes().SetOrAddAttributeValueByName(name, val);
+    };
+
+    const float clampedWear = std::clamp(cfg.wear, 0.0001f, 1.0f);
     if (cfg.paintKit > 0)
     {
         econ->m_nFallbackPaintKit = cfg.paintKit;
         econ->m_nFallbackSeed = cfg.seed;
-        econ->m_flFallbackWear = std::clamp(cfg.wear, 0.0001f, 1.0f);
+        econ->m_flFallbackWear = clampedWear;
         econ->m_nFallbackStatTrak = cfg.statTrakEnabled ? cfg.statTrakKills : -1;
 
-        item.m_AttributeList().SetOrAddAttributeValueByName("set item texture prefab", static_cast<float>(cfg.paintKit));
-        item.m_AttributeList().SetOrAddAttributeValueByName("set item texture seed", static_cast<float>(cfg.seed));
-        item.m_AttributeList().SetOrAddAttributeValueByName("set item texture wear", std::clamp(cfg.wear, 0.0001f, 1.0f));
+        setAttr("set item texture prefab", static_cast<float>(cfg.paintKit));
+        setAttr("set item texture seed", static_cast<float>(cfg.seed));
+        setAttr("set item texture wear", clampedWear);
+    }
+    else
+    {
+        econ->m_nFallbackPaintKit = 0;
+        econ->m_nFallbackSeed = 0;
+        econ->m_flFallbackWear = 0.001f;
+        econ->m_nFallbackStatTrak = cfg.statTrakEnabled ? cfg.statTrakKills : -1;
     }
 
     if (cfg.statTrakEnabled)
     {
-        item.m_iEntityQuality = 9;
-        item.m_AttributeList().SetOrAddAttributeValueByName("kill eater", static_cast<float>(cfg.statTrakKills));
-        item.m_AttributeList().SetOrAddAttributeValueByName("kill eater score type", 0.0f);
+        const uint32_t kills = static_cast<uint32_t>(std::max(0, cfg.statTrakKills));
+        setAttr("kill eater", FloatFromUint32Bits(kills));
+        setAttr("kill eater score type", 0.0f);
     }
 
-    if (cfg.nameTag[0] != '\0')
-    {
-        std::snprintf(item.m_szCustomName(), 161, "%s", cfg.nameTag);
-        item.m_szCustomName.NetworkStateChanged();
-    }
+    std::snprintf(item.m_szCustomName(), 161, "%s", cfg.nameTag);
 
     for (int i = 0; i < 5; ++i)
     {
@@ -200,39 +277,57 @@ void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ, uint32_t accoun
 
         char attr[64];
         std::snprintf(attr, sizeof(attr), "sticker slot %d id", i);
-        float idFloat = 0.0f;
-        std::memcpy(&idFloat, &st.id, sizeof(uint32_t));
-        item.m_AttributeList().SetOrAddAttributeValueByName(attr, idFloat);
+        setAttr(attr, FloatFromUint32Bits(st.id));
+
+        if (std::fabs(st.offsetX) > 0.0001f || std::fabs(st.offsetY) > 0.0001f)
+        {
+            std::snprintf(attr, sizeof(attr), "sticker slot %d schema", i);
+            setAttr(attr, FloatFromUint32Bits(0u));
+
+            std::snprintf(attr, sizeof(attr), "sticker slot %d offset x", i);
+            setAttr(attr, st.offsetX);
+
+            std::snprintf(attr, sizeof(attr), "sticker slot %d offset y", i);
+            setAttr(attr, st.offsetY);
+        }
 
         std::snprintf(attr, sizeof(attr), "sticker slot %d wear", i);
-        item.m_AttributeList().SetOrAddAttributeValueByName(attr, std::clamp(st.wear, 0.0f, 1.0f));
+        setAttr(attr, std::clamp(st.wear, 0.0f, 1.0f));
 
         std::snprintf(attr, sizeof(attr), "sticker slot %d scale", i);
-        item.m_AttributeList().SetOrAddAttributeValueByName(attr, std::clamp(st.scale, 0.5f, 2.0f));
+        setAttr(attr, std::clamp(st.scale, 0.5f, 2.0f));
 
         std::snprintf(attr, sizeof(attr), "sticker slot %d rotation", i);
-        item.m_AttributeList().SetOrAddAttributeValueByName(attr, st.rotation);
-
-        std::snprintf(attr, sizeof(attr), "sticker slot %d offset x", i);
-        item.m_AttributeList().SetOrAddAttributeValueByName(attr, st.offsetX);
-
-        std::snprintf(attr, sizeof(attr), "sticker slot %d offset y", i);
-        item.m_AttributeList().SetOrAddAttributeValueByName(attr, st.offsetY);
+        setAttr(attr, st.rotation);
     }
 
     if (cfg.charm.id > 0)
     {
-        float charmIdFloat = 0.0f;
-        std::memcpy(&charmIdFloat, &cfg.charm.id, sizeof(uint32_t));
-        item.m_AttributeList().SetOrAddAttributeValueByName("keychain slot 0 id", charmIdFloat);
-        item.m_AttributeList().SetOrAddAttributeValueByName("keychain slot 0 seed", static_cast<float>(cfg.charm.seed));
-        item.m_AttributeList().SetOrAddAttributeValueByName("keychain slot 0 offset x", cfg.charm.offsetX);
-        item.m_AttributeList().SetOrAddAttributeValueByName("keychain slot 0 offset y", cfg.charm.offsetY);
-        item.m_AttributeList().SetOrAddAttributeValueByName("keychain slot 0 offset z", cfg.charm.offsetZ);
+        setAttr("keychain slot 0 id", FloatFromUint32Bits(cfg.charm.id));
+        setAttr("keychain slot 0 seed", FloatFromUint32Bits(std::max(1u, cfg.charm.seed)));
+        setAttr("keychain slot 0 offset x", cfg.charm.offsetX);
+        setAttr("keychain slot 0 offset y", cfg.charm.offsetY);
+        setAttr("keychain slot 0 offset z", cfg.charm.offsetZ);
     }
 
-    item.m_NetworkedDynamicAttributes.NetworkStateChanged();
+    item.m_iItemID.NetworkStateChanged();
+    item.m_iItemIDLow.NetworkStateChanged();
+    item.m_iItemIDHigh.NetworkStateChanged();
+    item.m_iAccountID.NetworkStateChanged();
+    item.m_bInitialized.NetworkStateChanged();
+    item.m_iEntityQuality.NetworkStateChanged();
+    item.m_szCustomName.NetworkStateChanged();
     item.m_AttributeList.NetworkStateChanged();
+    item.m_NetworkedDynamicAttributes.NetworkStateChanged();
+
+    econ->m_OriginalOwnerXuidLow.NetworkStateChanged();
+    econ->m_OriginalOwnerXuidHigh.NetworkStateChanged();
+    econ->m_nFallbackPaintKit.NetworkStateChanged();
+    econ->m_nFallbackSeed.NetworkStateChanged();
+    econ->m_flFallbackWear.NetworkStateChanged();
+    econ->m_nFallbackStatTrak.NetworkStateChanged();
+
+    econ->AcceptInput("SetBodygroup", nullptr, nullptr, useLegacyModel ? "body,1" : "body,0");
 }
 
 bool SkinApplier::ApplyWeaponSkin(CCSPlayerController* player, CBasePlayerWeapon* weapon, const WeaponSkinConfig& cfg)
@@ -242,7 +337,14 @@ bool SkinApplier::ApplyWeaponSkin(CCSPlayerController* player, CBasePlayerWeapon
 
     const uint64_t steamId = player->GetSteamID();
     const uint32_t accountId = AccountIdFromSteam64(steamId);
-    ApplyAttributesToEconEntity(weapon, accountId, cfg);
+    bool useLegacy = false;
+    if (cfg.paintKit > 0 && m_catalog)
+    {
+        if (const auto* pk = m_catalog->FindPaintKit(cfg.paintKit))
+            useLegacy = pk->useLegacyModel;
+    }
+
+    ApplyAttributesToEconEntity(weapon, accountId, steamId, cfg, useLegacy);
 
     if (cfg.customModelId[0] != '\0' && m_catalog && m_config)
     {
@@ -271,19 +373,10 @@ void SkinApplier::ApplyForPlayerWeapon(CCSPlayerController* player, CBasePlayerW
     if (!state) return;
 
     const std::string mapName = CurrentMapName();
-    if (!m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::Weapons) ||
-        state->categoryLocks[static_cast<size_t>(SkinCategory::Weapons)] ||
-        !m_config->HasCategoryPermission(player, SkinCategory::Weapons))
-    {
-        return;
-    }
-
     const uint16_t defIndex = weapon->m_AttributeManager().m_Item().m_iItemDefinitionIndex();
     const int team = NormalizeCsTeam(player->GetTeam());
 
-    // Check if this is a knife (defIndex == 42 / 59 / 500..526)
-    const bool isKnife = (defIndex == 42 || defIndex == 59 || (defIndex >= 500 && defIndex <= 530));
-    if (isKnife)
+    if (IsKnifeDef(defIndex))
     {
         if (!m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::Knives) ||
             state->categoryLocks[static_cast<size_t>(SkinCategory::Knives)] ||
@@ -304,8 +397,19 @@ void SkinApplier::ApplyForPlayerWeapon(CCSPlayerController* player, CBasePlayerW
             knifeCfg.statTrakKills = ex.knifeStatTrakKills;
             std::snprintf(knifeCfg.nameTag, sizeof(knifeCfg.nameTag), "%s", ex.knifeNameTag);
             std::snprintf(knifeCfg.customModelId, sizeof(knifeCfg.customModelId), "%s", ex.customKnifeModelId);
+
+            if (ex.knifeDef > 0 && defIndex != ex.knifeDef && ex.knifeDef >= 500)
+                weapon->AcceptInput("ChangeSubclass", nullptr, nullptr, std::to_string(ex.knifeDef).c_str());
+
             ApplyWeaponSkin(player, weapon, knifeCfg);
         }
+        return;
+    }
+
+    if (!m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::Weapons) ||
+        state->categoryLocks[static_cast<size_t>(SkinCategory::Weapons)] ||
+        !m_config->HasCategoryPermission(player, SkinCategory::Weapons))
+    {
         return;
     }
 
@@ -324,7 +428,69 @@ void SkinApplier::ApplyForPlayerWeapon(CCSPlayerController* player, CBasePlayerW
     ApplyWeaponSkin(player, weapon, filtered);
 }
 
-void SkinApplier::RefreshAllHeldWeapons(CCSPlayerController* player)
+bool SkinApplier::RegiveWeapon(CCSPlayerController* player, uint16_t targetDefIndex)
+{
+    if (!player || !m_catalog || targetDefIndex == 0)
+        return false;
+
+    if (IsKnifeDef(targetDefIndex))
+    {
+        ApplyKnife(player, false);
+        return true;
+    }
+
+    CCSPlayerPawn* pawn = player->GetPlayerPawn();
+    if (!pawn || !pawn->IsAlive())
+        return false;
+
+    auto* ws = pawn->m_pWeaponServices();
+    auto* is = pawn->m_pItemServices();
+    if (!ws || !is)
+        return false;
+
+    const auto* wDef = m_catalog->FindWeaponByDefIndex(targetDefIndex);
+    if (!wDef || wDef->designerName.empty())
+        return false;
+
+    CBasePlayerWeapon* found = nullptr;
+    auto& myWeapons = ws->m_hMyWeapons();
+    for (int i = 0; i < myWeapons.Count(); ++i)
+    {
+        CBasePlayerWeapon* w = myWeapons[i].Get();
+        if (!w) continue;
+        if (w->m_AttributeManager().m_Item().m_iItemDefinitionIndex() == targetDefIndex)
+        {
+            found = w;
+            break;
+        }
+    }
+    if (!found)
+        return false;
+
+    const int32_t clip1 = found->m_iClip1();
+    const int32_t reserve0 = found->m_pReserveAmmo() ? found->m_pReserveAmmo()[0] : 0;
+    const bool wasActive = (ws->m_hActiveWeapon().Get() == found);
+
+    ws->Destroy(found);
+    CBasePlayerWeapon* newWeapon = is->GiveNamedItem(wDef->designerName.c_str());
+    if (!newWeapon)
+        return false;
+
+    if (newWeapon->m_pEntity)
+        m_regivingIndices.insert(newWeapon->GetEntityIndex().Get());
+
+    newWeapon->m_iClip1 = clip1;
+    if (newWeapon->m_pReserveAmmo())
+        newWeapon->m_pReserveAmmo()[0] = reserve0;
+
+    ApplyForPlayerWeapon(player, newWeapon);
+    if (wasActive)
+        ws->SelectItem(newWeapon);
+
+    return true;
+}
+
+void SkinApplier::RefreshAllHeldWeapons(CCSPlayerController* player, bool forceRegive)
 {
     if (!player) return;
     CCSPlayerPawn* pawn = player->GetPlayerPawn();
@@ -333,11 +499,27 @@ void SkinApplier::RefreshAllHeldWeapons(CCSPlayerController* player)
     auto* ws = pawn->m_pWeaponServices();
     if (!ws) return;
 
+    std::vector<uint16_t> defs;
+    std::vector<CBasePlayerWeapon*> ptrs;
     auto& weapons = ws->m_hMyWeapons();
     for (int i = 0; i < weapons.Count(); ++i)
     {
         CBasePlayerWeapon* w = weapons[i].Get();
-        if (w)
+        if (!w) continue;
+        const uint16_t def = w->m_AttributeManager().m_Item().m_iItemDefinitionIndex();
+        if (IsKnifeDef(def)) continue;
+        defs.push_back(def);
+        ptrs.push_back(w);
+    }
+
+    if (forceRegive)
+    {
+        for (uint16_t def : defs)
+            RegiveWeapon(player, def);
+    }
+    else
+    {
+        for (CBasePlayerWeapon* w : ptrs)
             ApplyForPlayerWeapon(player, w);
     }
 }
@@ -360,11 +542,6 @@ void SkinApplier::ApplyKnife(CCSPlayerController* player, bool switchToKnife)
         return;
     }
 
-    const int team = NormalizeCsTeam(player->GetTeam());
-    const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
-    if (ex.knifeDef == 0 && ex.knifePaint == 0 && ex.customKnifeModelId[0] == '\0')
-        return;
-
     auto* ws = pawn->m_pWeaponServices();
     auto* is = pawn->m_pItemServices();
     if (!ws || !is) return;
@@ -376,48 +553,52 @@ void SkinApplier::ApplyKnife(CCSPlayerController* player, bool switchToKnife)
         CBasePlayerWeapon* w = myWeapons[i].Get();
         if (!w) continue;
         const uint16_t def = w->m_AttributeManager().m_Item().m_iItemDefinitionIndex();
-        if (def == 42 || def == 59 || (def >= 500 && def <= 530))
+        if (IsKnifeDef(def))
         {
             existingKnife = w;
             break;
         }
     }
+    if (!existingKnife)
+        return;
 
-    if (ex.knifeDef > 0 && existingKnife && m_catalog)
+    const int team = NormalizeCsTeam(player->GetTeam());
+    const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
+    const uint16_t curDef = existingKnife->m_AttributeManager().m_Item().m_iItemDefinitionIndex();
+    const bool hasCustom = (ex.knifeDef != 0 || ex.knifePaint > 0 || ex.customKnifeModelId[0] != '\0');
+    if (!hasCustom && (curDef == 42 || curDef == 59) && existingKnife->m_nFallbackPaintKit() == 0)
+        return;
+
+    const bool wasActive = (ws->m_hActiveWeapon().Get() == existingKnife);
+    ws->Destroy(existingKnife);
+
+    const char* baseKnifeName = (team == kTeamT) ? "weapon_knife_t" : "weapon_knife";
+    CBasePlayerWeapon* newKnife = is->GiveNamedItem(baseKnifeName);
+    if (!newKnife)
+        return;
+
+    if (newKnife->m_pEntity)
+        m_regivingIndices.insert(newKnife->GetEntityIndex().Get());
+
+    if (hasCustom)
     {
-        if (const auto* kDef = m_catalog->FindWeaponByDefIndex(ex.knifeDef))
-        {
-            if (existingKnife->m_AttributeManager().m_Item().m_iItemDefinitionIndex() != ex.knifeDef)
-            {
-                ws->DropWeapon(existingKnife);
-                existingKnife->Remove();
-                CBasePlayerWeapon* newKnife = is->GiveNamedItem(kDef->designerName.c_str());
-                if (newKnife)
-                {
-                    ApplyForPlayerWeapon(player, newKnife);
-                    if (switchToKnife)
-                        ws->SelectItem(newKnife);
-                }
-                return;
-            }
-        }
+        if (ex.knifeDef >= 500)
+            newKnife->AcceptInput("ChangeSubclass", nullptr, nullptr, std::to_string(ex.knifeDef).c_str());
+        ApplyForPlayerWeapon(player, newKnife);
     }
 
-    if (existingKnife)
-    {
-        ApplyForPlayerWeapon(player, existingKnife);
-        if (switchToKnife)
-            ws->SelectItem(existingKnife);
-    }
+    if (wasActive || switchToKnife)
+        ws->SelectItem(newKnife);
 }
 
-void SkinApplier::ApplyGloves(CCSPlayerController* player)
+void SkinApplier::ApplyGloves(CCSPlayerController* player, bool forceReset)
 {
     if (!player || !m_storage || !m_config) return;
     CCSPlayerPawn* pawn = player->GetPlayerPawn();
     if (!pawn || !pawn->IsAlive()) return;
 
-    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    const uint64_t steamId = player->GetSteamID();
+    auto* state = m_storage->GetPlayerState(steamId);
     if (!state) return;
 
     const std::string mapName = CurrentMapName();
@@ -430,22 +611,80 @@ void SkinApplier::ApplyGloves(CCSPlayerController* player)
 
     const int team = NormalizeCsTeam(player->GetTeam());
     const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
-    if (ex.gloveDef == 0 || ex.glovePaint == 0)
-        return;
+    const bool equipped = (ex.gloveDef > 0 && ex.glovePaint > 0);
 
     CEconItemView& gloves = pawn->m_EconGloves();
-    gloves.m_iItemDefinitionIndex = ex.gloveDef;
-    gloves.m_iItemIDHigh = ~0u;
-    gloves.m_iItemIDLow = static_cast<uint32_t>((ex.gloveDef << 16) ^ static_cast<uint32_t>(ex.glovePaint));
-    gloves.m_iAccountID = AccountIdFromSteam64(player->GetSteamID());
-    gloves.m_bInitialized = true;
+    if (!equipped && !forceReset && !gloves.m_bInitialized())
+        return;
 
-    gloves.m_AttributeList().SetOrAddAttributeValueByName("set item texture prefab", static_cast<float>(ex.glovePaint));
-    gloves.m_AttributeList().SetOrAddAttributeValueByName("set item texture seed", static_cast<float>(ex.gloveSeed));
-    gloves.m_AttributeList().SetOrAddAttributeValueByName("set item texture wear", std::clamp(ex.gloveWear, 0.0001f, 1.0f));
+    gloves.m_AttributeList().m_Attributes().RemoveAll();
+    gloves.m_NetworkedDynamicAttributes().m_Attributes().RemoveAll();
+
+    if (equipped)
+    {
+        const uint64_t itemId = NextRandomItemId();
+        gloves.m_iItemDefinitionIndex = ex.gloveDef;
+        gloves.m_iItemID = itemId;
+        gloves.m_iItemIDLow = static_cast<uint32_t>(itemId & 0xFFFFFFFFULL);
+        gloves.m_iItemIDHigh = static_cast<uint32_t>(itemId >> 32);
+        gloves.m_iAccountID = AccountIdFromSteam64(steamId);
+        gloves.m_bInitialized = true;
+
+        const float wear = std::clamp(ex.gloveWear, 0.0001f, 1.0f);
+        auto setAttr = [&](const char* name, float val) {
+            gloves.m_AttributeList().SetOrAddAttributeValueByName(name, val);
+            gloves.m_NetworkedDynamicAttributes().SetOrAddAttributeValueByName(name, val);
+        };
+        setAttr("set item texture prefab", static_cast<float>(ex.glovePaint));
+        setAttr("set item texture seed", static_cast<float>(ex.gloveSeed));
+        setAttr("set item texture wear", wear);
+    }
+    else
+    {
+        gloves.m_iItemDefinitionIndex = 0;
+        gloves.m_iItemID = 0;
+        gloves.m_iItemIDLow = 0;
+        gloves.m_iItemIDHigh = 0;
+        gloves.m_iAccountID = 0;
+        gloves.m_bInitialized = false;
+    }
+
+    gloves.m_iItemDefinitionIndex.NetworkStateChanged();
+    gloves.m_iItemID.NetworkStateChanged();
+    gloves.m_iItemIDLow.NetworkStateChanged();
+    gloves.m_iItemIDHigh.NetworkStateChanged();
+    gloves.m_iAccountID.NetworkStateChanged();
+    gloves.m_bInitialized.NetworkStateChanged();
+    gloves.m_AttributeList.NetworkStateChanged();
+    gloves.m_NetworkedDynamicAttributes.NetworkStateChanged();
 
     pawn->m_nEconGlovesChanged = static_cast<uint8_t>(pawn->m_nEconGlovesChanged() + 1);
+    pawn->m_nEconGlovesChanged.NetworkStateChanged();
     pawn->m_EconGloves.NetworkStateChanged();
+
+    pawn->AcceptInput("SetBodygroup", nullptr, nullptr, "first_or_third_person,0");
+    if (g_pSource2ModScheduler)
+    {
+        const CHandle<CCSPlayerPawn> hPawn = pawn->GetHandle();
+        g_pSource2ModScheduler->AddTimer(0.2f, [hPawn]() {
+            if (auto* p = hPawn.Get(); p && p->IsAlive())
+                p->AcceptInput("SetBodygroup", nullptr, nullptr, "first_or_third_person,1");
+        });
+    }
+}
+
+std::string SkinApplier::FindRefreshAgentModel(std::string_view currentModel, std::string_view targetModel) const
+{
+    if (!m_catalog)
+        return {};
+    for (const auto& a : m_catalog->Agents())
+    {
+        if (a.modelPath.empty()) continue;
+        if (EqualsIgnoreCase(a.modelPath, currentModel)) continue;
+        if (EqualsIgnoreCase(a.modelPath, targetModel)) continue;
+        return a.modelPath;
+    }
+    return {};
 }
 
 void SkinApplier::ApplyAgentAndPatches(CCSPlayerController* player)
@@ -454,44 +693,99 @@ void SkinApplier::ApplyAgentAndPatches(CCSPlayerController* player)
     CCSPlayerPawn* pawn = player->GetPlayerPawn();
     if (!pawn || !pawn->IsAlive()) return;
 
-    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    const uint64_t steamId = player->GetSteamID();
+    auto* state = m_storage->GetPlayerState(steamId);
     if (!state) return;
 
     const std::string mapName = CurrentMapName();
     const int team = NormalizeCsTeam(player->GetTeam());
+    const int teamIdx = (team == kTeamCT) ? 1 : 0;
     const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
+
+    const char* curModelRaw = pawn->GetModelName().String();
+    const std::string currentModel = curModelRaw ? std::string(curModelRaw) : std::string();
+
+    if (!currentModel.empty() && m_catalog && !m_catalog->FindAgentByModel(currentModel))
+    {
+        auto& defArr = m_defaultAgentModels[steamId];
+        if (defArr[teamIdx].empty())
+            defArr[teamIdx] = currentModel;
+    }
+
+    auto applyPatches = [&](CCSPlayerPawn* targetPawn) {
+        if (!targetPawn) return;
+        if (m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::Patches) &&
+            !state->categoryLocks[static_cast<size_t>(SkinCategory::Patches)] &&
+            m_config->HasCategoryPermission(player, SkinCategory::Patches))
+        {
+            if (uint32_t* patchArr = targetPawn->m_vecPlayerPatchEconIndices())
+            {
+                for (int i = 0; i < 5; ++i)
+                    patchArr[i] = ex.patches[i];
+                targetPawn->m_vecPlayerPatchEconIndices.NetworkStateChanged();
+            }
+        }
+    };
 
     if (m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::Agents) &&
         !state->categoryLocks[static_cast<size_t>(SkinCategory::Agents)] &&
         m_config->HasCategoryPermission(player, SkinCategory::Agents))
     {
-        // Note: if player enabled !agents hide for themselves, also keep clean local consistency
+        std::string targetModel;
         if (ex.customAgentModelId[0] != '\0' && m_catalog)
         {
             if (const auto* cm = m_catalog->FindWorkshopModel(ex.customAgentModelId))
             {
                 if (m_config->HasCustomModelPermission(player, *cm))
-                    pawn->SetModel(cm->modelPath.c_str());
+                    targetModel = cm->modelPath;
             }
         }
         else if (ex.agentModel[0] != '\0')
         {
-            pawn->SetModel(ex.agentModel);
+            targetModel = ex.agentModel;
+        }
+        else if (auto itDef = m_defaultAgentModels.find(steamId); itDef != m_defaultAgentModels.end())
+        {
+            targetModel = itDef->second[teamIdx];
+        }
+
+        if (!targetModel.empty() && !EqualsIgnoreCase(currentModel, targetModel))
+        {
+            const std::string refreshModel = FindRefreshAgentModel(currentModel, targetModel);
+            if (!refreshModel.empty() && !currentModel.empty())
+            {
+                pawn->SetModel(refreshModel.c_str());
+                pawn->SetModel(currentModel.c_str());
+            }
+
+            if (g_pSource2ModScheduler)
+            {
+                const CHandle<CCSPlayerPawn> hPawn = pawn->GetHandle();
+                const CHandle<CCSPlayerController> hCtrl = player->GetHandle();
+                g_pSource2ModScheduler->NextFrame([this, hPawn, hCtrl, targetModel, steamId]() {
+                    auto* p = hPawn.Get();
+                    auto* pc = hCtrl.Get();
+                    if (!p || !p->IsAlive() || !pc) return;
+                    p->SetModel(targetModel.c_str());
+                    if (auto* st = m_storage ? m_storage->GetPlayerState(steamId) : nullptr)
+                    {
+                        const int t = NormalizeCsTeam(pc->GetTeam());
+                        const auto& ext = st->ActiveProfile().ExtrasForTeam(t);
+                        if (uint32_t* patchArr = p->m_vecPlayerPatchEconIndices())
+                        {
+                            for (int i = 0; i < 5; ++i)
+                                patchArr[i] = ext.patches[i];
+                            p->m_vecPlayerPatchEconIndices.NetworkStateChanged();
+                        }
+                    }
+                });
+                return;
+            }
+            pawn->SetModel(targetModel.c_str());
         }
     }
 
-    if (m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::Patches) &&
-        !state->categoryLocks[static_cast<size_t>(SkinCategory::Patches)] &&
-        m_config->HasCategoryPermission(player, SkinCategory::Patches))
-    {
-        uint32_t* patchArr = pawn->m_vecPlayerPatchEconIndices();
-        if (patchArr)
-        {
-            for (int i = 0; i < 5; ++i)
-                patchArr[i] = ex.patches[i];
-            pawn->m_vecPlayerPatchEconIndices.NetworkStateChanged();
-        }
-    }
+    applyPatches(pawn);
 }
 
 void SkinApplier::ApplyMusicKitAndPin(CCSPlayerController* player)
@@ -504,18 +798,20 @@ void SkinApplier::ApplyMusicKitAndPin(CCSPlayerController* player)
     const int team = NormalizeCsTeam(player->GetTeam());
     const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
 
-    if (ex.musicKit > 0 &&
-        m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::MusicKits) &&
+    if (m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::MusicKits) &&
         !state->categoryLocks[static_cast<size_t>(SkinCategory::MusicKits)] &&
         m_config->HasCategoryPermission(player, SkinCategory::MusicKits))
     {
         player->m_iMusicKitID = static_cast<int32_t>(ex.musicKit);
+        player->m_iMusicKitID.NetworkStateChanged();
         if (auto* inv = player->m_pInventoryServices())
+        {
             inv->m_unMusicID = ex.musicKit;
+            inv->m_unMusicID.NetworkStateChanged();
+        }
     }
 
-    if (ex.pinId > 0 &&
-        m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::Pins) &&
+    if (m_config->IsCategoryAllowedOnMap(mapName, SkinCategory::Pins) &&
         !state->categoryLocks[static_cast<size_t>(SkinCategory::Pins)] &&
         m_config->HasCategoryPermission(player, SkinCategory::Pins))
     {
@@ -598,7 +894,7 @@ void SkinApplier::ApplySpawnCosmetics(CCSPlayerController* player)
     ApplyAgentAndPatches(player);
     ApplyGloves(player);
     ApplyKnife(player, false);
-    RefreshAllHeldWeapons(player);
+    RefreshAllHeldWeapons(player, false);
 }
 
 void SkinApplier::RunRoundStartShuffle()
@@ -671,10 +967,17 @@ Action SkinApplier::OnPlayerSpawnEvent(IGameEvent* event, bool post, bool& dontB
 
     if (g_pSource2ModScheduler)
     {
-        CHandle<CCSPlayerController> hPlayer = player->GetHandle();
+        const CHandle<CCSPlayerController> hPlayer = player->GetHandle();
         g_pSource2ModScheduler->NextFrame([this, hPlayer]() {
             if (auto* p = hPlayer.Get())
                 ApplySpawnCosmetics(p);
+        });
+        g_pSource2ModScheduler->AddTimer(0.15f, [this, hPlayer]() {
+            if (auto* p = hPlayer.Get())
+            {
+                ApplyGloves(p);
+                ApplyAgentAndPatches(p);
+            }
         });
     }
     return Action::Ignore;
@@ -705,7 +1008,6 @@ Action SkinApplier::OnPlayerDeathPre(IGameEvent* event, bool post, bool& dontBro
     if (!weaponName) return Action::Ignore;
 
     const int team = NormalizeCsTeam(attacker->GetTeam());
-    // Rewrite killfeed icon when killed with knife
     if (std::strstr(weaponName, "knife") || std::strcmp(weaponName, "bayonet") == 0)
     {
         const auto& ex = state->ActiveProfile().ExtrasForTeam(team);

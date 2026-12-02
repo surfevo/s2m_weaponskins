@@ -35,7 +35,8 @@ enum class PendingChatPrompt : uint8_t
     PatternSeed,
     CharmSeed,
     NameTag,
-    InspectUrl
+    InspectUrl,
+    Search
 };
 
 struct LoadoutProfile
@@ -81,19 +82,31 @@ struct PlayerUiSession
 {
     bool open = false;
     SkinCategory category = SkinCategory::Weapons;
-    int filterMode = 0; // 0=all, 1=favorites, 2=held
+    int drillLevel = 0;       // 0=base weapon/knife/glove picker (or flat list), 1=finishes for selected item
+    int filterMode = 0;       // 0=all, 1=favorites, 2=held
+    int weaponGroupFilter = 0;// 0=all, 1=pistols, 2=smgs, 3=rifles, 4=snipers, 5=heavy
+    int agentTeamFilter = 0;  // 0=all, 1=T, 2=CT
+    int extrasSubTab = 0;     // 0=music, 1=pins, 2=patches, 3=graffiti
     int editTeam = kTeamBoth; // 0=both, 2=T, 3=CT
     int page = 0;
-    int selectedItemIdx = 0;
+    int selectedItemIdx = -1;
+    std::string searchQuery;
     StudioInspectorTab inspectorTab = StudioInspectorTab::General;
     int activeStickerSlot = 0; // 0..4
-    bool showClickGrid = true;
+    int activePatchSlot = 0;   // 0..4
+    bool uiHidden = false;
+    bool orbitMode = false;
     bool firstPersonMode = false;
     float previewYaw = 0.0f;
+    float previewPitch = 0.0f;
+    float previewDistance = 36.0f;
+    float previewShiftX = 0.0f;
     bool previewFlipped = false;
 
     // Working copy edited in the Studio before/during instant apply
-    uint16_t editingDefIndex = 7; // default AK-47
+    uint16_t editingDefIndex = 7;     // default AK-47
+    uint16_t editingKnifeDef = 507;   // default Karambit
+    uint16_t editingGloveDef = 5030;  // default Sport Gloves
     WeaponSkinConfig draftWeapon;
     LoadoutExtrasConfig draftExtras;
 };
@@ -108,7 +121,6 @@ struct PlayerSkinState
     std::array<LoadoutProfile, kMaxProfiles> profiles;
     std::vector<FavoriteEntry> favorites;
 
-    bool hideOtherAgents = false;
     bool shuffleEnabled = false;
     UiMode preferredUiMode = UiMode::Studio;
 

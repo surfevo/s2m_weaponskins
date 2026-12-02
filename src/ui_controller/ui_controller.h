@@ -8,11 +8,13 @@
 
 #include <customhudmanager/ICustomhudManager.h>
 #include <ehandle.h>
+#include <playerslot.h>
 #include <source2mod/ISource2ModCommands.h>
 #include <source2mod/ISource2ModHooks.h>
 #include <source2mod/ISource2ModMenus.h>
 #include <source2mod/sdk/schema/classes/CCSCustomHudLayout.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,9 +37,11 @@ public:
     void OnPluginUnload(PluginId id);
     void OnLevelInit();
     void OnLevelShutdown();
+    void OnClientDisconnect(CPlayerSlot slot);
 
     bool OpenStudio(CCSPlayerController* player, SkinCategory cat = SkinCategory::Weapons);
     void CloseStudio(CCSPlayerController* player);
+    void OnOrbitModeExited(CCSPlayerController* player);
     void OpenHtmlMenu(CCSPlayerController* player, SkinCategory cat = SkinCategory::Weapons);
     void NotifyToast(CCSPlayerController* player, HudToastStyle style, const char* title, const char* text);
 
@@ -46,7 +50,8 @@ private:
     {
         std::string title;
         std::string subtitle;
-        std::string rarityClass; // "r-covert", "r-classified", "r-restricted", "r-milspec", "r-gold"
+        std::string rarityClass; // "r-covert", "r-classified", "r-restricted", "r-milspec", "r-gold", "r-common"
+        std::string iconClass;   // "econ-..."
         uint16_t defIndex = 0;
         int32_t paintKit = 0;
         std::string modelPath;
@@ -54,12 +59,30 @@ private:
         std::string customModelId;
         std::string favType;
         std::string favKey;
+        bool isDrillPicker = false;
+        bool isResetEntry = false;
         bool equipped = false;
         bool favorite = false;
     };
 
-    void EnsureHudLayout();
+    struct PlayerHudSlot
+    {
+        CHandle<CCSCustomHudLayout> layout;
+        std::array<std::string, 12> lastCardIconClass{};
+        std::string lastStickerIconClass;
+        std::string lastCharmIconClass;
+    };
+
+    CCSCustomHudLayout* EnsurePlayerHud(CCSPlayerController* player);
+    void DestroyPlayerHud(int slotIdx);
+    void ApplyIconClass(CCSCustomHudLayout* lay,
+                        CCSPlayerController* player,
+                        const char* panelId,
+                        std::string& lastCls,
+                        const std::string& nextCls);
+
     void SyncStudioHud(CCSPlayerController* player, PlayerSkinState& state);
+    void ReopenAfterPrompt(CCSPlayerController* player, PlayerSkinState& state);
     std::vector<DisplayEntry> BuildCatalogEntries(CCSPlayerController* player, const PlayerSkinState& state) const;
     void ApplyDraftToProfile(CCSPlayerController* player, PlayerSkinState& state);
     void LoadDraftFromProfile(CCSPlayerController* player, PlayerSkinState& state);
@@ -90,7 +113,7 @@ private:
 
     ICustomhudManager* m_customHudMgr = nullptr;
     PluginId m_customHudMgrPluginId = 0;
-    CHandle<CCSCustomHudLayout> m_layout;
+    std::array<PlayerHudSlot, 64> m_playerHuds{};
     Source2ModHookId m_hChatHook = 0;
     std::vector<std::unique_ptr<CenterHtmlMenu>> m_activeHtmlMenus;
 };

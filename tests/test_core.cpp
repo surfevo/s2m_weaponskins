@@ -254,6 +254,87 @@ void TestMapRulesWildcardMatching()
     std::printf("[PASS] TestMapRulesWildcardMatching\n");
 }
 
+void TestEconSha256HashMatchesVcss()
+{
+    assert(EconCatalog::ComputeEconCssClass("characters/customplayer_ct_map_based") == "econ-1cee74764436");
+    assert(EconCatalog::ComputeEconCssClass("econ/characters/customplayer_ctm_diver_varianta") == "econ-bb3187d9d680");
+    assert(EconCatalog::ComputeEconCssClass("weapons/base_weapons/weapon_ak47") == "econ-6d976138908c");
+    assert(EconCatalog::ComputeEconCssClass("stickers/alyx/art_vort") == "econ-bb9ea6c41a1d");
+    assert(EconCatalog::ComputeEconCssClass("") == "");
+    std::printf("[PASS] TestEconSha256HashMatchesVcss\n");
+}
+
+void TestAgentNormalizationAndLegacyWeaponMatch()
+{
+    EconCatalog catalog;
+    const std::string itemsGame =
+        "\"items_game\"\n"
+        "{\n"
+        "  \"items\"\n"
+        "  {\n"
+        "    \"16\" { \"name\" \"weapon_m4a1\" \"item_name\" \"M4A4\" }\n"
+        "    \"60\" { \"name\" \"weapon_m4a1_silencer\" \"item_name\" \"M4A1-S\" }\n"
+        "    \"4726\"\n"
+        "    {\n"
+        "      \"name\" \"customplayer_tm_professional_varf\"\n"
+        "      \"prefab\" \"customplayertradable\"\n"
+        "      \"item_name\" \"Sir Bloody Miami Darryl\"\n"
+        "      \"model_player\" \"characters\\\\models\\\\tm_professional\\\\tm_professional_varf\"\n"
+        "      \"image_inventory\" \"econ/characters/customplayer_tm_professional_varf\"\n"
+        "    }\n"
+        "  }\n"
+        "  \"paint_kits_rarity\"\n"
+        "  {\n"
+        "    \"cu_m4a1s_printstream\" \"ancient\"\n"
+        "    \"cu_m4a4_asiimov\" \"ancient\"\n"
+        "  }\n"
+        "  \"paint_kits\"\n"
+        "  {\n"
+        "    \"984\" { \"name\" \"cu_m4a1s_printstream\" \"description_tag\" \"Printstream\" \"use_legacy_model\" \"0\" }\n"
+        "    \"255\" { \"name\" \"cu_m4a4_asiimov\" \"description_tag\" \"Asiimov\" \"use_legacy_model\" \"1\" }\n"
+        "  }\n"
+        "  \"sticker_kits\"\n"
+        "  {\n"
+        "    \"76\" { \"name\" \"titan_holo\" \"item_name\" \"Titan Holo\" \"sticker_material\" \"emskatowice2014/titan_holo\" }\n"
+        "    \"4601\" { \"name\" \"patch_test\" \"item_name\" \"Test Patch\" \"patch_material\" \"patch_test\" }\n"
+        "    \"1654\" { \"name\" \"spray_test\" \"item_name\" \"Test Spray\" \"sticker_material\" \"spray_test\" }\n"
+        "  }\n"
+        "  \"alternate_icons2\"\n"
+        "  {\n"
+        "    \"weapon_icons\"\n"
+        "    {\n"
+        "      \"0\" { \"icon_path\" \"econ/default_generated/weapon_m4a1_silencer_cu_m4a1s_printstream_light\" }\n"
+        "      \"1\" { \"icon_path\" \"econ/default_generated/weapon_m4a1_cu_m4a4_asiimov_light\" }\n"
+        "    }\n"
+        "  }\n"
+        "}\n";
+
+    auto reader = [&](std::string_view rel, std::string& out) -> bool {
+        if (rel == "scripts/items/items_game.txt") { out = itemsGame; return true; }
+        return false;
+    };
+
+    assert(catalog.LoadWithReader(reader, "scripts/items/items_game.txt", "resource", { "turkish" }, {}));
+    assert(catalog.Agents().size() == 1);
+    assert(catalog.Agents()[0].modelPath == "characters/models/tm_professional/tm_professional_varf.vmdl");
+    assert((catalog.Agents()[0].teamMask & 1) != 0);
+
+    const auto precache = catalog.GetAllPrecacheModelPaths();
+    assert(precache.size() == 1 && precache[0] == "characters/models/tm_professional/tm_professional_varf.vmdl");
+
+    const auto* m4a1s = catalog.FindPaintKit(984);
+    const auto* m4a4 = catalog.FindPaintKit(255);
+    assert(m4a1s && !m4a1s->useLegacyModel);
+    assert(m4a1s->compatibleWeapons.size() == 1 && m4a1s->compatibleWeapons[0] == 60);
+    assert(m4a4 && m4a4->useLegacyModel);
+    assert(m4a4->compatibleWeapons.size() == 1 && m4a4->compatibleWeapons[0] == 16);
+
+    assert(catalog.Stickers().size() == 1 && catalog.Stickers()[0].imageKey == "stickers/emskatowice2014/titan_holo");
+    assert(catalog.Patches().size() == 1 && catalog.Patches()[0].imageKey == "patches/patch_test");
+    assert(catalog.Graffiti().size() == 1 && catalog.Graffiti()[0].imageKey == "stickers/spray_test");
+    std::printf("[PASS] TestAgentNormalizationAndLegacyWeaponMatch\n");
+}
+
 } // namespace
 
 int main()
@@ -262,6 +343,8 @@ int main()
     TestInspectProtobufDecoder();
     TestShareCodeRoundTrip();
     TestMapRulesWildcardMatching();
+    TestEconSha256HashMatchesVcss();
+    TestAgentNormalizationAndLegacyWeaponMatch();
     std::printf("All s2m_weaponskins core unit tests passed.\n");
     return 0;
 }

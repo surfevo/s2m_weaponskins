@@ -240,7 +240,7 @@ void StorageManager::LoadPlayerAsync(uint64_t steamId64, int slotIndex, UiMode d
                 state->activeProfileSlot = rs->GetInt(0);
                 if (state->activeProfileSlot < 1 || state->activeProfileSlot > kMaxProfiles)
                     state->activeProfileSlot = 1;
-                state->hideOtherAgents = (rs->GetInt(1) != 0);
+                (void)rs->GetInt(1); // legacy hide_other_agents column kept for DB compatibility
                 state->shuffleEnabled = (rs->GetInt(2) != 0);
                 const char* mode = rs->GetString(3);
                 if (mode && std::string(mode) == "html")
@@ -511,7 +511,7 @@ void StorageManager::SavePlayerAsync(uint64_t steamId64)
                  "hide_other_agents=VALUES(hide_other_agents), shuffle_enabled=VALUES(shuffle_enabled), "
                  "ui_mode=VALUES(ui_mode), updated_at=VALUES(updated_at);",
                  static_cast<unsigned long long>(steamId64), state->activeProfileSlot,
-                 state->hideOtherAgents ? 1 : 0, state->shuffleEnabled ? 1 : 0, uiModeStr, now);
+                 0, state->shuffleEnabled ? 1 : 0, uiModeStr, now);
     }
     else
     {
@@ -520,7 +520,7 @@ void StorageManager::SavePlayerAsync(uint64_t steamId64)
                  "(steamid64, active_profile_slot, hide_other_agents, shuffle_enabled, ui_mode, updated_at) "
                  "VALUES (%llu, %d, %d, %d, '%s', %lld);",
                  static_cast<unsigned long long>(steamId64), state->activeProfileSlot,
-                 state->hideOtherAgents ? 1 : 0, state->shuffleEnabled ? 1 : 0, uiModeStr, now);
+                 0, state->shuffleEnabled ? 1 : 0, uiModeStr, now);
     }
     txn.queries.emplace_back(playerSql);
 

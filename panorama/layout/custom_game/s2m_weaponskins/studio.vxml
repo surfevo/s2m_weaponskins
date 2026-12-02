@@ -1,75 +1,112 @@
 <!--
-  S2M WeaponSkins — Native Panorama 3D Studio Layout (CCSCustomHudLayout)
+  S2M WeaponSkins v2 — CS2Inspects-Style Panorama 3D Studio Layout (CCSCustomHudLayout)
   Compiled path: panorama/layout/custom_game/s2m_weaponskins/studio.vxml_c
 -->
 <root>
 	<styles>
+		<include src="s2r://panorama/styles/custom_game/customhud/econ_thumbs.vcss_c" />
+		<include src="s2r://panorama/styles/custom_game/customhud/econ_stickers.vcss_c" />
 		<include src="s2r://panorama/styles/custom_game/s2m_weaponskins/studio.vcss_c" />
 	</styles>
 
 	<Panel class="studio-screen" hittest="false">
 		<Panel id="studio_root" class="studio-root" hittest="false">
 
-			<!-- TOP SLIM BAR -->
-			<Panel class="top-bar" hittest="true">
-				<Panel class="top-left" hittest="false">
+			<!-- FLOATING TOP BAR -->
+			<Panel id="top_bar" class="top-bar" hittest="true">
+				<Panel class="top-left" hittest="true">
 					<Panel class="brand-dot" />
-					<Label class="brand-title" text="S2M WEAPONSKINS // STUDIO" />
+					<Label class="brand-title" text="S2M STUDIO" />
 					<Panel class="v-sep" />
-					<Button id="prof_0" class="top-btn"><Label text="P1" /></Button>
-					<Button id="prof_1" class="top-btn"><Label text="P2" /></Button>
-					<Button id="prof_2" class="top-btn"><Label text="P3" /></Button>
-					<Button id="prof_3" class="top-btn"><Label text="P4" /></Button>
-					<Button id="prof_4" class="top-btn"><Label text="P5" /></Button>
+					<Button id="prof_0" class="pill-btn"><Label text="P1" /></Button>
+					<Button id="prof_1" class="pill-btn"><Label text="P2" /></Button>
+					<Button id="prof_2" class="pill-btn"><Label text="P3" /></Button>
+					<Button id="prof_3" class="pill-btn"><Label text="P4" /></Button>
+					<Button id="prof_4" class="pill-btn"><Label text="P5" /></Button>
+					<Panel class="v-sep" />
+					<Button id="team_t" class="team-btn"><Label text="T" /></Button>
+					<Button id="team_ct" class="team-btn"><Label text="CT" /></Button>
+					<Button id="team_both" class="team-btn"><Label text="T+CT" /></Button>
 				</Panel>
 
 				<Panel class="top-center" hittest="true">
-					<Button id="team_t" class="team-btn"><Label text="T" /></Button>
-					<Button id="team_ct" class="team-btn"><Label text="CT" /></Button>
-					<Button id="team_both" class="team-btn"><Label text="T + CT" /></Button>
+					<Button id="cat_weapons" class="cat-pill"><Label text="Silahlar" /></Button>
+					<Button id="cat_knives" class="cat-pill"><Label text="Bicak" /></Button>
+					<Button id="cat_gloves" class="cat-pill"><Label text="Eldiven" /></Button>
+					<Button id="cat_agents" class="cat-pill"><Label text="Ajan" /></Button>
+					<Button id="cat_stickers" class="cat-pill"><Label text="Sticker" /></Button>
+					<Button id="cat_charms" class="cat-pill"><Label text="Charm" /></Button>
+					<Button id="cat_extras" class="cat-pill"><Label text="Diger" /></Button>
+					<Button id="cat_workshop" class="cat-pill"><Label text="Workshop" /></Button>
 				</Panel>
 
 				<Panel class="top-right" hittest="true">
-					<Button id="btn_inspect" class="top-btn"><Label text="!inspect" /></Button>
-					<Button id="btn_share" class="top-btn"><Label text="Paylasim Kodu" /></Button>
-					<Button id="btn_close" class="top-btn btn-close"><Label text="KAPAT" /></Button>
+					<Button id="btn_hide_ui" class="pill-btn"><Label text="UI Gizle" /></Button>
+					<Button id="btn_close" class="pill-btn btn-close"><Label text="KAPAT" /></Button>
 				</Panel>
 			</Panel>
 
-			<!-- MAIN 3-COLUMN SPLIT VIEWPORT -->
+			<!-- SCENE CAMERA SUB-BAR -->
+			<Panel id="scene_bar" class="scene-bar" hittest="true">
+				<Button id="cam_front" class="scene-btn"><Label text="On" /></Button>
+				<Button id="cam_back" class="scene-btn"><Label text="Arka" /></Button>
+				<Panel class="v-sep-sm" />
+				<Button id="btn_orbit" class="scene-btn scene-orbit"><Label text="Mouse Orbit" /></Button>
+				<Panel class="v-sep-sm" />
+				<Button id="rot_left" class="scene-btn"><Label text="Don -" /></Button>
+				<Button id="rot_right" class="scene-btn"><Label text="Don +" /></Button>
+				<Button id="tilt_down" class="scene-btn"><Label text="Eg -" /></Button>
+				<Button id="tilt_up" class="scene-btn"><Label text="Eg +" /></Button>
+				<Button id="zoom_out" class="scene-btn"><Label text="Zoom -" /></Button>
+				<Button id="zoom_in" class="scene-btn"><Label text="Zoom +" /></Button>
+				<Panel class="v-sep-sm" />
+				<Button id="btn_view_mode" class="scene-btn"><Label text="1st-Person" /></Button>
+				<Button id="cam_reset" class="scene-btn"><Label text="Sifirla" /></Button>
+			</Panel>
+
+			<!-- ORBIT MODE FLOATING HINT -->
+			<Panel id="orbit_hint" class="orbit-hint" hittest="false">
+				<Label class="orbit-hint-lbl" text="MOUSE: Dondur &amp; Eg   |   W / S: Zoom   |   A / D: Kaydir   |   SOL TIK veya E: Menuye Don" />
+			</Panel>
+
+			<!-- RESTORE UI BUTTON WHEN HIDDEN -->
+			<Button id="btn_show_ui" class="restore-ui-btn" hittest="true">
+				<Label text="UI Goster" />
+			</Button>
+
+			<!-- MAIN 3-COLUMN FLOATING VIEWPORT -->
 			<Panel class="studio-body" hittest="false">
 
-				<!-- LEFT RAIL -->
-				<Panel class="left-rail" hittest="true">
-					<Panel class="cat-grid">
-						<Button id="cat_weapons" class="cat-btn"><Label text="Silahlar" /></Button>
-						<Button id="cat_knives" class="cat-btn"><Label text="Bicak" /></Button>
-						<Button id="cat_gloves" class="cat-btn"><Label text="Eldiven" /></Button>
-						<Button id="cat_agents" class="cat-btn"><Label text="Ajan" /></Button>
-						<Button id="cat_extras" class="cat-btn"><Label text="Muzik/Pin" /></Button>
-						<Button id="cat_workshop" class="cat-btn"><Label text="Workshop" /></Button>
+				<!-- LEFT FLOATING CATALOG DRAWER -->
+				<Panel id="left_rail" class="left-rail" hittest="true">
+					<Panel class="rail-header">
+						<Button id="btn_back" class="back-btn"><Label text="&lt; Geri" /></Button>
+						<Label id="catalog_header" class="rail-title" text="{s:text}" />
+						<Button id="btn_search" class="chip-btn"><Label text="Ara" /></Button>
+						<Button id="btn_search_clear" class="chip-btn search-clear"><Label id="search_query_lbl" text="{s:text}" /></Button>
 					</Panel>
 
-					<Panel class="filter-row">
-						<Button id="flt_all" class="flt-btn"><Label text="Tumu" /></Button>
-						<Button id="flt_fav" class="flt-btn"><Label text="Favori" /></Button>
-						<Button id="flt_held" class="flt-btn"><Label text="Eldeki" /></Button>
-						<Button id="btn_shuffle" class="flt-btn"><Label text="Shuffle" /></Button>
+					<Panel id="filter_row" class="filter-row">
+						<Button id="flt_0" class="flt-btn"><Label id="flt_0_lbl" text="{s:text}" /></Button>
+						<Button id="flt_1" class="flt-btn"><Label id="flt_1_lbl" text="{s:text}" /></Button>
+						<Button id="flt_2" class="flt-btn"><Label id="flt_2_lbl" text="{s:text}" /></Button>
+						<Button id="flt_3" class="flt-btn"><Label id="flt_3_lbl" text="{s:text}" /></Button>
+						<Button id="flt_4" class="flt-btn"><Label id="flt_4_lbl" text="{s:text}" /></Button>
 					</Panel>
 
 					<Panel class="catalog-grid">
-						<Button id="item_0" class="skin-card"><Label id="item_0_weapon" class="card-w" text="{s:text}" /><Label id="item_0_name" class="card-s" text="{s:text}" /><Label id="item_0_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_1" class="skin-card"><Label id="item_1_weapon" class="card-w" text="{s:text}" /><Label id="item_1_name" class="card-s" text="{s:text}" /><Label id="item_1_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_2" class="skin-card"><Label id="item_2_weapon" class="card-w" text="{s:text}" /><Label id="item_2_name" class="card-s" text="{s:text}" /><Label id="item_2_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_3" class="skin-card"><Label id="item_3_weapon" class="card-w" text="{s:text}" /><Label id="item_3_name" class="card-s" text="{s:text}" /><Label id="item_3_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_4" class="skin-card"><Label id="item_4_weapon" class="card-w" text="{s:text}" /><Label id="item_4_name" class="card-s" text="{s:text}" /><Label id="item_4_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_5" class="skin-card"><Label id="item_5_weapon" class="card-w" text="{s:text}" /><Label id="item_5_name" class="card-s" text="{s:text}" /><Label id="item_5_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_6" class="skin-card"><Label id="item_6_weapon" class="card-w" text="{s:text}" /><Label id="item_6_name" class="card-s" text="{s:text}" /><Label id="item_6_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_7" class="skin-card"><Label id="item_7_weapon" class="card-w" text="{s:text}" /><Label id="item_7_name" class="card-s" text="{s:text}" /><Label id="item_7_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_8" class="skin-card"><Label id="item_8_weapon" class="card-w" text="{s:text}" /><Label id="item_8_name" class="card-s" text="{s:text}" /><Label id="item_8_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_9" class="skin-card"><Label id="item_9_weapon" class="card-w" text="{s:text}" /><Label id="item_9_name" class="card-s" text="{s:text}" /><Label id="item_9_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_10" class="skin-card"><Label id="item_10_weapon" class="card-w" text="{s:text}" /><Label id="item_10_name" class="card-s" text="{s:text}" /><Label id="item_10_eq" class="card-eq" text="TAKILI" /></Button>
-						<Button id="item_11" class="skin-card"><Label id="item_11_weapon" class="card-w" text="{s:text}" /><Label id="item_11_name" class="card-s" text="{s:text}" /><Label id="item_11_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_0" class="skin-card"><Panel id="item_0_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_0_weapon" class="card-w" text="{s:text}" /><Label id="item_0_name" class="card-s" text="{s:text}" /></Panel><Label id="item_0_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_1" class="skin-card"><Panel id="item_1_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_1_weapon" class="card-w" text="{s:text}" /><Label id="item_1_name" class="card-s" text="{s:text}" /></Panel><Label id="item_1_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_2" class="skin-card"><Panel id="item_2_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_2_weapon" class="card-w" text="{s:text}" /><Label id="item_2_name" class="card-s" text="{s:text}" /></Panel><Label id="item_2_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_3" class="skin-card"><Panel id="item_3_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_3_weapon" class="card-w" text="{s:text}" /><Label id="item_3_name" class="card-s" text="{s:text}" /></Panel><Label id="item_3_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_4" class="skin-card"><Panel id="item_4_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_4_weapon" class="card-w" text="{s:text}" /><Label id="item_4_name" class="card-s" text="{s:text}" /></Panel><Label id="item_4_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_5" class="skin-card"><Panel id="item_5_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_5_weapon" class="card-w" text="{s:text}" /><Label id="item_5_name" class="card-s" text="{s:text}" /></Panel><Label id="item_5_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_6" class="skin-card"><Panel id="item_6_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_6_weapon" class="card-w" text="{s:text}" /><Label id="item_6_name" class="card-s" text="{s:text}" /></Panel><Label id="item_6_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_7" class="skin-card"><Panel id="item_7_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_7_weapon" class="card-w" text="{s:text}" /><Label id="item_7_name" class="card-s" text="{s:text}" /></Panel><Label id="item_7_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_8" class="skin-card"><Panel id="item_8_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_8_weapon" class="card-w" text="{s:text}" /><Label id="item_8_name" class="card-s" text="{s:text}" /></Panel><Label id="item_8_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_9" class="skin-card"><Panel id="item_9_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_9_weapon" class="card-w" text="{s:text}" /><Label id="item_9_name" class="card-s" text="{s:text}" /></Panel><Label id="item_9_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_10" class="skin-card"><Panel id="item_10_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_10_weapon" class="card-w" text="{s:text}" /><Label id="item_10_name" class="card-s" text="{s:text}" /></Panel><Label id="item_10_eq" class="card-eq" text="TAKILI" /></Button>
+						<Button id="item_11" class="skin-card"><Panel id="item_11_icon" class="card-icon" /><Panel class="card-meta"><Label id="item_11_weapon" class="card-w" text="{s:text}" /><Label id="item_11_name" class="card-s" text="{s:text}" /></Panel><Label id="item_11_eq" class="card-eq" text="TAKILI" /></Button>
 					</Panel>
 
 					<Panel class="pager-row">
@@ -79,38 +116,23 @@
 					</Panel>
 				</Panel>
 
-				<!-- CENTER TRANSPARENT 3D VIEWPORT + CLICK-ON-WEAPON GRID -->
+				<!-- OPEN CENTER 3D VIEWPORT + BOTTOM ACTION PILL -->
 				<Panel class="center-viewport" hittest="false">
-					<Panel id="click_grid" class="click-grid" hittest="true">
-						<Panel class="grid-row">
-							<Button id="grid_0_0" class="grid-cell" /><Button id="grid_1_0" class="grid-cell" /><Button id="grid_2_0" class="grid-cell" /><Button id="grid_3_0" class="grid-cell" /><Button id="grid_4_0" class="grid-cell" /><Button id="grid_5_0" class="grid-cell" /><Button id="grid_6_0" class="grid-cell" /><Button id="grid_7_0" class="grid-cell" /><Button id="grid_8_0" class="grid-cell" /><Button id="grid_9_0" class="grid-cell" /><Button id="grid_10_0" class="grid-cell" /><Button id="grid_11_0" class="grid-cell" />
-						</Panel>
-						<Panel class="grid-row">
-							<Button id="grid_0_1" class="grid-cell" /><Button id="grid_1_1" class="grid-cell" /><Button id="grid_2_1" class="grid-cell" /><Button id="grid_3_1" class="grid-cell" /><Button id="grid_4_1" class="grid-cell" /><Button id="grid_5_1" class="grid-cell" /><Button id="grid_6_1" class="grid-cell" /><Button id="grid_7_1" class="grid-cell" /><Button id="grid_8_1" class="grid-cell" /><Button id="grid_9_1" class="grid-cell" /><Button id="grid_10_1" class="grid-cell" /><Button id="grid_11_1" class="grid-cell" />
-						</Panel>
-						<Panel class="grid-row">
-							<Button id="grid_0_2" class="grid-cell" /><Button id="grid_1_2" class="grid-cell" /><Button id="grid_2_2" class="grid-cell" /><Button id="grid_3_2" class="grid-cell" /><Button id="grid_4_2" class="grid-cell" /><Button id="grid_5_2" class="grid-cell" /><Button id="grid_6_2" class="grid-cell" /><Button id="grid_7_2" class="grid-cell" /><Button id="grid_8_2" class="grid-cell" /><Button id="grid_9_2" class="grid-cell" /><Button id="grid_10_2" class="grid-cell" /><Button id="grid_11_2" class="grid-cell" />
-						</Panel>
-						<Panel class="grid-row">
-							<Button id="grid_0_3" class="grid-cell" /><Button id="grid_1_3" class="grid-cell" /><Button id="grid_2_3" class="grid-cell" /><Button id="grid_3_3" class="grid-cell" /><Button id="grid_4_3" class="grid-cell" /><Button id="grid_5_3" class="grid-cell" /><Button id="grid_6_3" class="grid-cell" /><Button id="grid_7_3" class="grid-cell" /><Button id="grid_8_3" class="grid-cell" /><Button id="grid_9_3" class="grid-cell" /><Button id="grid_10_3" class="grid-cell" /><Button id="grid_11_3" class="grid-cell" />
-						</Panel>
-						<Panel class="grid-row">
-							<Button id="grid_0_4" class="grid-cell" /><Button id="grid_1_4" class="grid-cell" /><Button id="grid_2_4" class="grid-cell" /><Button id="grid_3_4" class="grid-cell" /><Button id="grid_4_4" class="grid-cell" /><Button id="grid_5_4" class="grid-cell" /><Button id="grid_6_4" class="grid-cell" /><Button id="grid_7_4" class="grid-cell" /><Button id="grid_8_4" class="grid-cell" /><Button id="grid_9_4" class="grid-cell" /><Button id="grid_10_4" class="grid-cell" /><Button id="grid_11_4" class="grid-cell" />
-						</Panel>
-					</Panel>
-
-					<Panel class="studio-pill" hittest="true">
-						<Button id="rot_left" class="top-btn"><Label text="Dondur -" /></Button>
-						<Button id="flip_side" class="top-btn"><Label text="On / Arka Cevir" /></Button>
-						<Button id="rot_right" class="top-btn"><Label text="Dondur +" /></Button>
-						<Button id="btn_inspect_anim" class="top-btn"><Label text="Inspect" /></Button>
-						<Button id="btn_view_mode" class="top-btn"><Label text="1st-Person" /></Button>
-						<Button id="btn_toggle_grid" class="top-btn"><Label text="Hedef Izgara" /></Button>
+					<Panel class="center-spacer" hittest="false" />
+					<Panel id="bottom_bar" class="bottom-bar" hittest="true">
+						<Button id="btn_inspect" class="pill-btn"><Label text="Inspect Link" /></Button>
+						<Button id="btn_share" class="pill-btn"><Label text="Paylasim Kodu" /></Button>
+						<Button id="btn_apply" class="pill-btn pill-primary"><Label text="UYGULA" /></Button>
+						<Button id="btn_reset_all" class="pill-btn"><Label text="Sifirla" /></Button>
 					</Panel>
 				</Panel>
 
-				<!-- RIGHT INSPECTOR DRAWER -->
-				<Panel class="right-rail" hittest="true">
+				<!-- RIGHT FLOATING INSPECTOR DRAWER -->
+				<Panel id="right_rail" class="right-rail" hittest="true">
+					<Panel class="insp-header">
+						<Label id="inspector_title" class="rail-title" text="{s:text}" />
+					</Panel>
+
 					<Panel class="insp-tabs">
 						<Button id="tab_general" class="insp-tab"><Label text="Genel" /></Button>
 						<Button id="tab_stickers" class="insp-tab"><Label text="Sticker (1-5)" /></Button>
@@ -170,7 +192,7 @@
 						<Panel class="insp-card">
 							<Panel class="btn-row">
 								<Button id="btn_stattrak" class="chip-btn"><Label text="StatTrak" /></Button>
-								<Button id="btn_nametag" class="chip-btn"><Label text="NameTag (Chat)" /></Button>
+								<Button id="btn_nametag" class="chip-btn"><Label text="NameTag" /></Button>
 								<Button id="btn_fav_cur" class="chip-btn"><Label text="Favori" /></Button>
 							</Panel>
 							<Label id="nametag_val" class="lbl-muted" text="{s:text}" />
@@ -187,18 +209,14 @@
 							<Button id="slot_4" class="chip-btn"><Label text="S5" /></Button>
 						</Panel>
 						<Panel class="insp-card">
-							<Panel class="row-between">
-								<Label class="lbl-muted" text="STICKER SECIM" />
-								<Panel class="btn-row-tight">
-									<Button id="st_clear" class="chip-btn"><Label text="Kaldir" /></Button>
-									<Button id="st_reset" class="chip-btn"><Label text="Sifirla" /></Button>
-								</Panel>
+							<Panel class="selected-preview-row">
+								<Panel id="st_cur_icon" class="preview-thumb" />
+								<Label id="st_cur_name" class="lbl-val flex-fill" text="{s:text}" />
 							</Panel>
 							<Panel class="btn-row">
-								<Button id="st_pick_0" class="chip-btn"><Label text="Titan" /></Button>
-								<Button id="st_pick_1" class="chip-btn"><Label text="iBP" /></Button>
-								<Button id="st_pick_2" class="chip-btn"><Label text="Crown" /></Button>
-								<Button id="st_pick_3" class="chip-btn"><Label text="NAVI" /></Button>
+								<Button id="st_browse" class="chip-btn chip-accent"><Label text="Katalogdan Sec" /></Button>
+								<Button id="st_clear" class="chip-btn"><Label text="Kaldir" /></Button>
+								<Button id="st_reset" class="chip-btn"><Label text="Sifirla" /></Button>
 							</Panel>
 						</Panel>
 						<Panel class="insp-card">
@@ -241,12 +259,12 @@
 
 							<Panel class="row-between"><Label class="lbl-muted" text="OLCEK" /><Label id="st_scale_val" class="lbl-val" text="{s:text}" /></Panel>
 							<Panel class="btn-row-tight">
-								<Button id="st_scale_m" class="chip-btn"><Label text="Kucult" /></Button>
+								<Button id="st_scale_m" class="chip-btn"><Label text="-" /></Button>
 								<Panel class="seg-track flex-fill">
 									<Button id="st_scale_seg_0" class="seg" /><Button id="st_scale_seg_1" class="seg" /><Button id="st_scale_seg_2" class="seg" /><Button id="st_scale_seg_3" class="seg" /><Button id="st_scale_seg_4" class="seg" />
 									<Button id="st_scale_seg_5" class="seg" /><Button id="st_scale_seg_6" class="seg" /><Button id="st_scale_seg_7" class="seg" /><Button id="st_scale_seg_8" class="seg" /><Button id="st_scale_seg_9" class="seg" />
 								</Panel>
-								<Button id="st_scale_p" class="chip-btn"><Label text="Buyut" /></Button>
+								<Button id="st_scale_p" class="chip-btn"><Label text="+" /></Button>
 							</Panel>
 
 							<Panel class="row-between"><Label class="lbl-muted" text="KAZIMA (WEAR)" /><Label id="st_wear_val" class="lbl-amber" text="{s:text}" /></Panel>
@@ -260,18 +278,14 @@
 					<!-- TAB: CHARM -->
 					<Panel id="panel_charm" class="insp-body">
 						<Panel class="insp-card">
-							<Panel class="row-between">
-								<Label class="lbl-muted" text="CHARM SECIM" />
-								<Panel class="btn-row-tight">
-									<Button id="ch_clear" class="chip-btn"><Label text="Kaldir" /></Button>
-									<Button id="ch_reset" class="chip-btn"><Label text="Sifirla" /></Button>
-								</Panel>
+							<Panel class="selected-preview-row">
+								<Panel id="ch_cur_icon" class="preview-thumb" />
+								<Label id="ch_cur_name" class="lbl-val flex-fill" text="{s:text}" />
 							</Panel>
 							<Panel class="btn-row">
-								<Button id="ch_pick_0" class="chip-btn"><Label text="Lil SAS" /></Button>
-								<Button id="ch_pick_1" class="chip-btn"><Label text="Hot Howl" /></Button>
-								<Button id="ch_pick_2" class="chip-btn"><Label text="Die-Cast" /></Button>
-								<Button id="ch_pick_3" class="chip-btn"><Label text="Karat T" /></Button>
+								<Button id="ch_browse" class="chip-btn chip-accent"><Label text="Katalogdan Sec" /></Button>
+								<Button id="ch_clear" class="chip-btn"><Label text="Kaldir" /></Button>
+								<Button id="ch_reset" class="chip-btn"><Label text="Sifirla" /></Button>
 							</Panel>
 						</Panel>
 						<Panel class="insp-card">
@@ -325,11 +339,6 @@
 								<Button id="ch_seed_seg_12" class="seg" /><Button id="ch_seed_seg_13" class="seg" /><Button id="ch_seed_seg_14" class="seg" /><Button id="ch_seed_seg_15" class="seg" />
 							</Panel>
 						</Panel>
-					</Panel>
-
-					<Panel class="insp-footer">
-						<Button id="btn_apply" class="btn-apply"><Label text="UYGULA (ANLIK)" /></Button>
-						<Button id="btn_reset_all" class="btn-reset"><Label text="Sifirla" /></Button>
 					</Panel>
 				</Panel>
 			</Panel>

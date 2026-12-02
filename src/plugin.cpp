@@ -6,14 +6,21 @@
 #include "studio_3d/studio_3d.h"
 #include "ui_controller/ui_controller.h"
 
+#include <filesystem/ifilesystem.h>
 #include <source2mod/ISource2ModApi.h>
 #include <source2mod/ISource2ModGameSystems.h>
 #include <source2mod/ISource2ModHooks.h>
 #include <source2mod/ISource2ModPlugin.h>
 #include <source2mod/ISource2ModScheduler.h>
 #include <source2mod/sdk/schema/classes/CCSPlayerController.h>
+#include <tier0/utlbuffer.h>
 
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace fs = std::filesystem;
 
 using namespace s2m_weaponskins;
 
@@ -25,8 +32,8 @@ public:
 
     const char* GetAuthor() override { return "Devrim"; }
     const char* GetName() override { return "S2M WeaponSkins"; }
-    const char* GetDescription() override { return "Native C++20 CS2 Weapon Skins, 3D Panorama Studio & Cosmetics"; }
-    const char* GetVersion() override { return "1.0.0"; }
+    const char* GetDescription() override { return "Native C++20 CS2 Weapon Skins, Real 3D Showcase Studio & Cosmetics"; }
+    const char* GetVersion() override { return "2.0.0"; }
 
     void OnAllSource2ModPluginsLoaded() override;
     void OnPluginUnload(PluginId id, const char* pszName) override;
@@ -70,17 +77,62 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
     const char* gameDir = (g_pSource2ModPaths && g_pSource2ModPaths->GameDirectory())
                               ? g_pSource2ModPaths->GameDirectory()
                               : "";
-    m_catalog.LoadFromDisk(gameDir,
-                           m_config.Config().itemsGamePath,
-                           m_config.Config().itemsLocalizeDir,
-                           m_config.Config().econLanguages,
-                           m_config.CustomModels());
+
+    IFileSystem* vpkFs = api->GetFileSystem();
+    const fs::path baseDir = gameDir ? fs::path(gameDir) : fs::path();
+    auto vpkAndDiskReader = [vpkFs, baseDir](std::string_view relPath, std::string& outBytes) -> bool {
+        std::string rel(relPath);
+        if (vpkFs)
+        {
+            CUtlBuffer buf(0, 0, CUtlBuffer::TEXT_BUFFER);
+            if (vpkFs->ReadFile(rel.c_str(), "GAME", buf) && buf.TellPut() > 0)
+            {
+                const int size = buf.TellPut();
+                outBytes.assign(static_cast<const char*>(buf.Base()), static_cast<size_t>(size));
+                return true;
+            }
+        }
+        if (!baseDir.empty())
+        {
+            const fs::path full = baseDir / rel;
+            if (fs::exists(full))
+            {
+                std::ifstream ifs(full, std::ios::binary);
+                if (ifs.is_open())
+                {
+                    std::ostringstream ss;
+                    ss << ifs.rdbuf();
+                    outBytes = ss.str();
+                    return !outBytes.empty();
+                }
+            }
+        }
+        return false;
+    };
+
+    const bool econLoaded = m_catalog.LoadWithReader(
+        vpkAndDiskReader,
+        m_config.Config().itemsGamePath,
+        m_config.Config().itemsLocalizeDir,
+        m_config.Config().econLanguages,
+        m_config.CustomModels());
+
+    if (!econLoaded)
+    {
+        SOURCE2MOD_LOG("UYARI: VPK/diskten items_game.txt okunamadi, dahili varsayilan katalog kullaniliyor.\n");
+    }
 
     m_storage.Initialize(m_config.Config().storage);
-    m_applier.Initialize(&m_config, &m_catalog, &m_storage);
-    m_studio.Initialize(&m_config, &m_catalog, &m_applier, [this](CCSPlayerController* p) {
-        m_ui.CloseStudio(p);
+    m_applier.Initialize(&m_config, &m_catalog, &m_storage, [this](const CEntityInstance* ent) {
+        return m_studio.IsPreviewEntity(ent);
     });
+    m_studio.Initialize(
+        &m_config,
+        &m_catalog,
+        &m_applier,
+        &m_storage,
+        [this](CCSPlayerController* p) { m_ui.CloseStudio(p); },
+        [this](CCSPlayerController* p) { m_ui.OnOrbitModeExited(p); });
     m_ui.Initialize(&m_config, &m_catalog, &m_storage, &m_applier, &m_studio);
     m_publicApi.Initialize(&m_storage, &m_applier, &m_ui);
 
@@ -122,8 +174,17 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
 
     (void)error;
     (void)maxlen;
-    SOURCE2MOD_LOG("S2M WeaponSkins yuklendi (%zu silah, %zu skin, %zu workshop).\n",
-                   m_catalog.Weapons().size(), m_catalog.PaintKits().size(), m_catalog.WorkshopModels().size());
+    SOURCE2MOD_LOG(
+        "S2M WeaponSkins v2 yuklendi (%zu silah, %zu bicak, %zu eldiven, %zu ajan, %zu skin, %zu sticker, %zu charm, %zu patch, %zu workshop).\n",
+        m_catalog.Weapons().size(),
+        m_catalog.Knives().size(),
+        m_catalog.Gloves().size(),
+        m_catalog.Agents().size(),
+        m_catalog.PaintKits().size(),
+        m_catalog.Stickers().size(),
+        m_catalog.Charms().size(),
+        m_catalog.Patches().size(),
+        m_catalog.WorkshopModels().size());
     return true;
 }
 
@@ -131,6 +192,11 @@ bool S2MWeaponSkinsPlugin::Unload(char* error, size_t maxlen)
 {
     (void)error;
     (void)maxlen;
+    if (g_pSource2ModScheduler && m_autoSaveTimer)
+    {
+        g_pSource2ModScheduler->KillTimer(m_autoSaveTimer);
+        m_autoSaveTimer = nullptr;
+    }
     if (g_pSource2ModHooks && m_hDisconnect)
     {
         g_pSource2ModHooks->Unhook(m_hDisconnect);
@@ -161,7 +227,7 @@ void S2MWeaponSkinsPlugin::RegisterPrecacheSystem()
         m_gameSystemId,
         [this](const EventBuildGameSessionManifest_t* msg) {
             if (!msg || !msg->m_pResourceManifest) return;
-            for (const auto& path : m_catalog.GetAllWorkshopModelPaths())
+            for (const auto& path : m_catalog.GetAllPrecacheModelPaths())
                 msg->m_pResourceManifest->AddResource(path.c_str());
         });
     g_pSource2ModGameSystems->Register(m_gameSystemId);
@@ -200,6 +266,8 @@ void S2MWeaponSkinsPlugin::OnClientAuthorized(CPlayerSlot slot, uint64 uSteamId)
 
 HookReturn<void> S2MWeaponSkinsPlugin::OnClientDisconnect(ClientDisconnectContext& ctx, bool)
 {
+    m_ui.OnClientDisconnect(ctx.slot);
+    m_studio.OnClientDisconnect(ctx.slot);
     if (ctx.xuid > 0)
     {
         if (auto* st = m_storage.GetPlayerState(ctx.xuid))
@@ -209,7 +277,6 @@ HookReturn<void> S2MWeaponSkinsPlugin::OnClientDisconnect(ClientDisconnectContex
         }
         m_storage.RemovePlayerState(ctx.xuid);
     }
-    m_studio.OnClientDisconnect(ctx.slot);
     return Action::Ignore;
 }
 
