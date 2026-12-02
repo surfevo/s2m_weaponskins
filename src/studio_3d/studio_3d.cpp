@@ -188,8 +188,8 @@ void Studio3D::UpdatePreviewEntity(CCSPlayerController* player, PlayerSkinState&
         {
             kv->SetString("model", modelPath.c_str());
             kv->SetInt("solid", 0);
+            // SpawnEntityByClassname takes ownership of kv and releases it inside SpawnEntities.
             ent = g_pSource2ModEntities->SpawnEntityByClassname("prop_dynamic_override", kv);
-            kv->Release();
         }
         if (ent)
         {
