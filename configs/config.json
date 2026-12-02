@@ -1,0 +1,37 @@
+{
+  "storage": {
+    "driver": "sqlite",
+    "named_connection": "",
+    "host": "127.0.0.1",
+    "port": 3306,
+    "user": "root",
+    "password": "",
+    "database": "s2m_weaponskins.sqlite3",
+    "timeout": 30
+  },
+  "studio": {
+    "layout": "s2m_weaponskins/studio",
+    "smart_close_on_damage": true,
+    "freeze_while_open": false,
+    "camera_distance": 42.0,
+    "default_ui_mode": "studio"
+  },
+  "econ_languages": ["turkish", "english"],
+  "items_game_path": "scripts/items/items_game.txt",
+  "items_localize_dir": "resource",
+  "auto_save_interval_sec": 15.0,
+  "permissions": {
+    "weapons": "",
+    "knives": "",
+    "gloves": "",
+    "agents": "",
+    "patches": "",
+    "music_kits": "",
+    "pins": "",
+    "graffiti": "",
+    "stickers": "",
+    "charms": "",
+    "workshop_models": "",
+    "stattrak": ""
+  }
+}

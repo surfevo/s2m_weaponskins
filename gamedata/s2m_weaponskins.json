@@ -1,0 +1,5 @@
+{
+  "S2MWeaponSkins": {
+    "comment": "Optional gamedata overrides for s2m_weaponskins; core schema and hooks run on stable tier."
+  }
+}

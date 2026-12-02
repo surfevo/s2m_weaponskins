@@ -1,0 +1,390 @@
+/* S2M WeaponSkins — Tactical Carbon & Matte Slate Panorama Stylesheet */
+
+.studio-screen {
+    width: 100%;
+    height: 100%;
+    z-index: 9500;
+}
+
+.studio-root {
+    width: 100%;
+    height: 100%;
+    flow-children: down;
+    visibility: collapse;
+    opacity: 0;
+    transition: opacity 0.14s ease-out 0s;
+}
+
+.studio-root.show {
+    visibility: visible;
+    opacity: 1;
+}
+
+/* ---- Top Bar ---- */
+.top-bar {
+    width: 100%;
+    height: 44px;
+    flow-children: right;
+    background-color: #10141aeb;
+    border-bottom: 1px solid #252e3b;
+    padding: 0px 14px;
+}
+
+.top-left {
+    flow-children: right;
+    vertical-align: center;
+    width: fill-parent-flow(1.0);
+}
+
+.top-center {
+    flow-children: right;
+    vertical-align: center;
+    horizontal-align: center;
+    background-color: #090b0eff;
+    border: 1px solid #252e3b;
+    border-radius: 2px;
+    padding: 2px;
+}
+
+.top-right {
+    flow-children: right;
+    vertical-align: center;
+    horizontal-align: right;
+    width: fill-parent-flow(1.0);
+}
+
+.brand-dot {
+    width: 8px;
+    height: 8px;
+    background-color: #e5a93b;
+    border-radius: 1px;
+    vertical-align: center;
+    margin-right: 8px;
+}
+
+.brand-title {
+    font-family: Stratum2;
+    font-weight: bold;
+    font-size: 13px;
+    letter-spacing: 1.4px;
+    color: #e6eaf0ff;
+    vertical-align: center;
+}
+
+.v-sep {
+    width: 1px;
+    height: 18px;
+    background-color: #252e3b;
+    margin: 0px 10px;
+    vertical-align: center;
+}
+
+.top-btn, .team-btn, .cat-btn, .flt-btn, .chip-btn {
+    background-color: #161c24ff;
+    border: 1px solid #252e3b;
+    border-radius: 2px;
+    padding: 4px 9px;
+    margin-right: 4px;
+    vertical-align: center;
+}
+
+.top-btn Label, .team-btn Label, .cat-btn Label, .flt-btn Label, .chip-btn Label {
+    font-family: Stratum2;
+    font-size: 12px;
+    color: #c8d0dcff;
+}
+
+.top-btn:hover, .cat-btn:hover, .flt-btn:hover, .chip-btn:hover {
+    background-color: #1d2530ff;
+}
+
+.top-btn.active, .team-btn.active, .cat-btn.active, .flt-btn.active, .chip-btn.active {
+    background-color: #e5a93b;
+    border: 1px solid #e5a93b;
+}
+
+.top-btn.active Label, .team-btn.active Label, .cat-btn.active Label, .flt-btn.active Label, .chip-btn.active Label {
+    color: #090b0eff;
+    font-weight: bold;
+}
+
+.btn-close:hover {
+    border: 1px solid #eb4b4b;
+}
+
+/* ---- Main Body ---- */
+.studio-body {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    flow-children: right;
+}
+
+.left-rail {
+    width: 310px;
+    height: 100%;
+    flow-children: down;
+    background-color: #10141aeb;
+    border-right: 1px solid #252e3b;
+}
+
+.cat-grid {
+    width: 100%;
+    flow-children: right-wrap;
+    padding: 8px;
+    background-color: #0d1116ff;
+    border-bottom: 1px solid #252e3b;
+}
+
+.cat-btn {
+    width: 94px;
+    margin-bottom: 4px;
+}
+
+.filter-row {
+    width: 100%;
+    flow-children: right;
+    padding: 6px 8px;
+    border-bottom: 1px solid #252e3b;
+}
+
+.catalog-grid {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    flow-children: right-wrap;
+    padding: 8px;
+}
+
+.skin-card {
+    width: 142px;
+    height: 74px;
+    flow-children: down;
+    background-color: #161c24ff;
+    border: 1px solid #252e3b;
+    border-left: 2px solid #4b69ff;
+    border-radius: 4px;
+    padding: 6px 8px;
+    margin: 0px 4px 6px 0px;
+    visibility: collapse;
+}
+
+.skin-card.show { visibility: visible; }
+.skin-card:hover { background-color: #1d2530ff; }
+.skin-card.selected { background-color: #1d2530ff; border: 1px solid #e5a93b; }
+.skin-card.r-covert { border-left: 2px solid #eb4b4b; }
+.skin-card.r-classified { border-left: 2px solid #d32ce6; }
+.skin-card.r-restricted { border-left: 2px solid #8847ff; }
+.skin-card.r-milspec { border-left: 2px solid #4b69ff; }
+.skin-card.r-gold { border-left: 2px solid #e4ae39; }
+
+.card-w { font-size: 11px; color: #7f8b99ff; }
+.card-s { font-size: 12px; font-weight: bold; color: #e6eaf0ff; margin-top: 2px; }
+.card-eq { font-size: 10px; color: #e5a93b; font-weight: bold; visibility: collapse; margin-top: 4px; }
+.card-eq.show { visibility: visible; }
+
+.pager-row {
+    width: 100%;
+    flow-children: right;
+    padding: 8px;
+    border-top: 1px solid #252e3b;
+}
+
+.pager-lbl {
+    width: fill-parent-flow(1.0);
+    text-align: center;
+    vertical-align: center;
+    color: #9aa5b4ff;
+    font-size: 12px;
+}
+
+/* ---- Center 3D Viewport + Click Grid ---- */
+.center-viewport {
+    width: fill-parent-flow(1.0);
+    height: 100%;
+    flow-children: down;
+}
+
+.click-grid {
+    width: 720px;
+    height: 300px;
+    horizontal-align: center;
+    vertical-align: center;
+    margin-top: 220px;
+    flow-children: down;
+    visibility: collapse;
+}
+
+.click-grid.show {
+    visibility: visible;
+}
+
+.grid-row {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    flow-children: right;
+}
+
+.grid-cell {
+    width: fill-parent-flow(1.0);
+    height: 100%;
+    background-color: #10141a18;
+    border: 1px solid #e5a93b2e;
+}
+
+.grid-cell:hover {
+    background-color: #e5a93b44;
+    border: 1px solid #e5a93b;
+}
+
+.studio-pill {
+    horizontal-align: center;
+    vertical-align: bottom;
+    margin-bottom: 24px;
+    flow-children: right;
+    background-color: #10141aeb;
+    border: 1px solid #252e3b;
+    border-radius: 2px;
+    padding: 5px;
+}
+
+/* ---- Right Inspector ---- */
+.right-rail {
+    width: 340px;
+    height: 100%;
+    flow-children: down;
+    background-color: #10141aeb;
+    border-left: 1px solid #252e3b;
+}
+
+.insp-tabs {
+    width: 100%;
+    flow-children: right;
+    background-color: #0d1116ff;
+    border-bottom: 1px solid #252e3b;
+}
+
+.insp-tab {
+    width: fill-parent-flow(1.0);
+    padding: 10px 4px;
+    border-bottom: 2px solid #00000000;
+}
+
+.insp-tab Label {
+    horizontal-align: center;
+    font-size: 12px;
+    font-weight: bold;
+    color: #7f8b99ff;
+}
+
+.insp-tab.active {
+    border-bottom: 2px solid #e5a93b;
+    background-color: #10141aff;
+}
+
+.insp-tab.active Label {
+    color: #e5a93b;
+}
+
+.insp-body {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    flow-children: down;
+    padding: 10px;
+    visibility: collapse;
+}
+
+.insp-body.show {
+    visibility: visible;
+}
+
+.insp-card {
+    width: 100%;
+    flow-children: down;
+    background-color: #161c24ff;
+    border: 1px solid #252e3b;
+    border-radius: 4px;
+    padding: 10px;
+    margin-bottom: 10px;
+}
+
+.row-between {
+    width: 100%;
+    flow-children: right;
+    margin-bottom: 6px;
+}
+
+.lbl-muted {
+    font-size: 11px;
+    font-weight: bold;
+    color: #9aa5b4ff;
+    width: fill-parent-flow(1.0);
+}
+
+.lbl-amber { font-size: 12px; font-weight: bold; color: #e5a93b; }
+.lbl-val { font-size: 12px; font-weight: bold; color: #e6eaf0ff; margin-right: 6px; }
+
+.seg-track {
+    width: 100%;
+    height: 18px;
+    flow-children: right;
+    background-color: #090b0eff;
+    border: 1px solid #252e3b;
+    border-radius: 2px;
+    padding: 2px;
+    margin-bottom: 6px;
+}
+
+.flex-fill {
+    width: fill-parent-flow(1.0);
+    margin-right: 4px;
+}
+
+.seg {
+    width: fill-parent-flow(1.0);
+    height: 100%;
+    background-color: #1d2530ff;
+    margin-right: 2px;
+    border-radius: 1px;
+}
+
+.seg:hover { background-color: #2b3748ff; }
+.seg.filled { background-color: #e5a93b; }
+
+.btn-row, .btn-row-tight {
+    flow-children: right;
+    margin-bottom: 4px;
+}
+
+.insp-footer {
+    width: 100%;
+    flow-children: right;
+    padding: 10px;
+    background-color: #0d1116ff;
+    border-top: 1px solid #252e3b;
+}
+
+.btn-apply {
+    width: fill-parent-flow(1.0);
+    background-color: #e5a93b;
+    border-radius: 2px;
+    padding: 9px;
+    margin-right: 6px;
+}
+
+.btn-apply Label {
+    horizontal-align: center;
+    font-weight: bold;
+    font-size: 12px;
+    color: #090b0eff;
+}
+
+.btn-reset {
+    background-color: #161c24ff;
+    border: 1px solid #252e3b;
+    border-radius: 2px;
+    padding: 9px 14px;
+}
+
+.btn-reset Label {
+    font-size: 12px;
+    color: #c8d0dcff;
+}

@@ -1,0 +1,154 @@
+#pragma once
+
+#include "../core/types.h"
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace s2m_weaponskins
+{
+
+enum class EconRarity : uint8_t
+{
+    Common = 0,
+    Uncommon,
+    Rare,      // Mil-Spec (#4B69FF)
+    Mythical,  // Restricted (#8847FF)
+    Legendary, // Classified (#D32CE6)
+    Ancient,   // Covert (#EB4B4B)
+    Immortal   // Gold/Knife (#E4AE39)
+};
+
+struct CatalogWeaponDef
+{
+    uint16_t defIndex = 0;
+    std::string designerName;
+    std::string displayName;
+    bool isKnife = false;
+    bool isGlove = false;
+    bool isAgent = false;
+    bool isPin = false;
+    std::string modelPath;
+    int teamMask = 0; // bit 1 = T, bit 2 = CT, 0 = both
+};
+
+struct CatalogPaintKit
+{
+    int32_t id = 0;
+    std::string internalName;
+    std::string displayName;
+    EconRarity rarity = EconRarity::Rare;
+    float wearMin = 0.0f;
+    float wearMax = 1.0f;
+    std::vector<uint16_t> compatibleWeapons; // empty = universal/knife fallback
+};
+
+struct CatalogSticker
+{
+    uint32_t id = 0;
+    std::string internalName;
+    std::string displayName;
+    EconRarity rarity = EconRarity::Rare;
+};
+
+struct CatalogCharm
+{
+    uint32_t id = 0;
+    std::string internalName;
+    std::string displayName;
+    EconRarity rarity = EconRarity::Mythical;
+};
+
+struct CatalogPatch
+{
+    uint32_t id = 0;
+    std::string internalName;
+    std::string displayName;
+};
+
+struct CatalogMusicKit
+{
+    uint16_t id = 0;
+    std::string internalName;
+    std::string displayName;
+};
+
+struct CatalogGraffiti
+{
+    uint32_t id = 0;
+    std::string internalName;
+    std::string displayName;
+};
+
+class EconCatalog
+{
+public:
+    void LoadBuiltinDefaults();
+    bool LoadFromDisk(std::string_view gameDir,
+                      std::string_view itemsGameRelPath,
+                      std::string_view localizeDirRelPath,
+                      const std::vector<std::string>& languages,
+                      const std::vector<CustomWorkshopModel>& workshopModels);
+
+    bool ParseLocalizationText(std::string_view text, std::string_view langKey);
+    bool ParseItemsGameText(std::string_view text);
+    void SetWorkshopModels(std::vector<CustomWorkshopModel> models);
+
+    const std::vector<CatalogWeaponDef>& Weapons() const { return m_weapons; }
+    const std::vector<CatalogWeaponDef>& Knives() const { return m_knives; }
+    const std::vector<CatalogWeaponDef>& Gloves() const { return m_gloves; }
+    const std::vector<CatalogWeaponDef>& Agents() const { return m_agents; }
+    const std::vector<CatalogWeaponDef>& Pins() const { return m_pins; }
+    const std::vector<CatalogPaintKit>& PaintKits() const { return m_paintKits; }
+    const std::vector<CatalogSticker>& Stickers() const { return m_stickers; }
+    const std::vector<CatalogCharm>& Charms() const { return m_charms; }
+    const std::vector<CatalogPatch>& Patches() const { return m_patches; }
+    const std::vector<CatalogMusicKit>& MusicKits() const { return m_musicKits; }
+    const std::vector<CatalogGraffiti>& Graffiti() const { return m_graffiti; }
+    const std::vector<CustomWorkshopModel>& WorkshopModels() const { return m_workshopModels; }
+
+    const CatalogWeaponDef* FindWeaponByDefIndex(uint16_t defIndex) const;
+    const CatalogWeaponDef* FindWeaponByDesignerName(std::string_view name) const;
+    const CatalogPaintKit* FindPaintKit(int32_t id) const;
+    const CatalogSticker* FindSticker(uint32_t id) const;
+    const CatalogCharm* FindCharm(uint32_t id) const;
+    const CatalogMusicKit* FindMusicKit(uint16_t id) const;
+    const CustomWorkshopModel* FindWorkshopModel(std::string_view id) const;
+
+    std::vector<const CatalogPaintKit*> GetPaintsForWeapon(uint16_t defIndex) const;
+    std::vector<std::string> GetAllWorkshopModelPaths() const;
+    std::string ResolveToken(std::string_view token, std::string_view preferredLang = "turkish") const;
+
+    static std::string DecodeFileBytesToUtf8(const std::string& rawBytes);
+
+private:
+    void RebuildLookups();
+    static EconRarity ParseRarity(std::string_view str);
+
+    std::vector<CatalogWeaponDef> m_weapons;
+    std::vector<CatalogWeaponDef> m_knives;
+    std::vector<CatalogWeaponDef> m_gloves;
+    std::vector<CatalogWeaponDef> m_agents;
+    std::vector<CatalogWeaponDef> m_pins;
+    std::vector<CatalogPaintKit> m_paintKits;
+    std::vector<CatalogSticker> m_stickers;
+    std::vector<CatalogCharm> m_charms;
+    std::vector<CatalogPatch> m_patches;
+    std::vector<CatalogMusicKit> m_musicKits;
+    std::vector<CatalogGraffiti> m_graffiti;
+    std::vector<CustomWorkshopModel> m_workshopModels;
+
+    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> m_locByLang;
+    std::unordered_map<uint16_t, size_t> m_weaponByDef;
+    std::unordered_map<std::string, uint16_t> m_defByDesignerName;
+    std::unordered_map<int32_t, size_t> m_paintById;
+    std::unordered_map<uint32_t, size_t> m_stickerById;
+    std::unordered_map<uint32_t, size_t> m_charmById;
+    std::unordered_map<uint16_t, size_t> m_musicById;
+    std::unordered_map<std::string, size_t> m_workshopById;
+};
+
+} // namespace s2m_weaponskins

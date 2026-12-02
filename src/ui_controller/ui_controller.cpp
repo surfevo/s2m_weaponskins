@@ -1,0 +1,1278 @@
+#include "ui_controller.h"
+
+#include "../inspect_codec/inspect_codec.h"
+
+#include <source2mod/ISource2ModApi.h>
+#include <source2mod/ISource2ModPlugin.h>
+#include <source2mod/sdk/schema/classes/CAttributeContainer.h>
+#include <source2mod/sdk/schema/classes/CBasePlayerWeapon.h>
+#include <source2mod/sdk/schema/classes/CCSPlayerController.h>
+#include <source2mod/sdk/schema/classes/CCSPlayerPawn.h>
+#include <source2mod/sdk/schema/classes/CCSPlayer_WeaponServices.h>
+#include <source2mod/sdk/schema/classes/CEconItemView.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+
+SOURCE2MOD_GLOBALVARS();
+
+namespace s2m_weaponskins
+{
+
+namespace
+{
+
+const char* RarityCssClass(EconRarity r)
+{
+    switch (r)
+    {
+        case EconRarity::Ancient: return "r-covert";
+        case EconRarity::Legendary: return "r-classified";
+        case EconRarity::Mythical: return "r-restricted";
+        case EconRarity::Immortal: return "r-gold";
+        default: return "r-milspec";
+    }
+}
+
+const char* WearTierLabel(float f)
+{
+    if (f < 0.07f) return "FN";
+    if (f < 0.15f) return "MW";
+    if (f < 0.38f) return "FT";
+    if (f < 0.45f) return "WW";
+    return "BS";
+}
+
+uint16_t GetHeldWeaponDefIndex(CCSPlayerController* player)
+{
+    if (!player) return 7;
+    auto* pawn = player->GetPlayerPawn();
+    if (!pawn || !pawn->IsAlive()) return 7;
+    auto* ws = pawn->m_pWeaponServices();
+    if (!ws) return 7;
+    auto* w = ws->m_hActiveWeapon().Get();
+    if (!w) return 7;
+    const uint16_t def = w->m_AttributeManager().m_Item().m_iItemDefinitionIndex();
+    return def > 0 ? def : 7;
+}
+
+bool IsFavorite(const PlayerSkinState& st, const std::string& type, const std::string& key)
+{
+    for (const auto& f : st.favorites)
+    {
+        if (f.itemType == type && f.itemKey == key)
+            return true;
+    }
+    return false;
+}
+
+void ToggleFavorite(PlayerSkinState& st, const std::string& type, const std::string& key)
+{
+    for (auto it = st.favorites.begin(); it != st.favorites.end(); ++it)
+    {
+        if (it->itemType == type && it->itemKey == key)
+        {
+            st.favorites.erase(it);
+            st.dirty = true;
+            return;
+        }
+    }
+    st.favorites.push_back({ type, key });
+    st.dirty = true;
+}
+
+} // namespace
+
+void UiController::Initialize(ConfigManager* config,
+                              EconCatalog* catalog,
+                              StorageManager* storage,
+                              SkinApplier* applier,
+                              Studio3D* studio)
+{
+    m_config = config;
+    m_catalog = catalog;
+    m_storage = storage;
+    m_applier = applier;
+    m_studio = studio;
+
+    RegisterCommands();
+
+    if (g_pSource2ModHooks)
+    {
+        m_hChatHook = g_pSource2ModHooks->Hook(
+            HookPoint::PlayerChat, HookTarget::All(),
+            [this](PlayerChatContext& ctx, bool post) { return OnPlayerChat(ctx, post); },
+            false);
+    }
+}
+
+void UiController::Shutdown()
+{
+    if (g_pSource2ModHooks && m_hChatHook)
+    {
+        g_pSource2ModHooks->Unhook(m_hChatHook);
+        m_hChatHook = 0;
+    }
+    if (auto* lay = m_layout.Get())
+    {
+        lay->UnhookClicks();
+        lay->Remove();
+    }
+    m_layout = {};
+    m_activeHtmlMenus.clear();
+}
+
+void UiController::OnAllPluginsLoaded()
+{
+    if (!g_pSource2ModAPI) return;
+    int ret = SOURCE2MOD_IFACE_FAILED;
+    GET_SOURCE2MOD_IFACE(m_customHudMgr, ICustomhudManager, CUSTOMHUD_MANAGER_INTERFACE_VERSION, ret, &m_customHudMgrPluginId);
+    if (ret != SOURCE2MOD_IFACE_OK)
+        m_customHudMgr = nullptr;
+}
+
+void UiController::OnPluginUnload(PluginId id)
+{
+    if (id != 0 && id == m_customHudMgrPluginId)
+    {
+        m_customHudMgr = nullptr;
+        m_customHudMgrPluginId = 0;
+    }
+}
+
+void UiController::OnLevelInit()
+{
+    m_layout = {};
+}
+
+void UiController::OnLevelShutdown()
+{
+    if (auto* lay = m_layout.Get())
+    {
+        lay->UnhookClicks();
+    }
+    m_layout = {};
+}
+
+void UiController::EnsureHudLayout()
+{
+    if (m_layout.Get() || !g_pSource2ModEntities || !g_pSource2ModEntities->GetGameRules())
+        return;
+
+    const char* layoutName = m_config ? m_config->Config().studio.layoutName.c_str() : "s2m_weaponskins/studio";
+    CCSCustomHudLayout* lay = CCSCustomHudLayout::Create(layoutName, "s2m_weaponskins_studio");
+    if (!lay)
+        return;
+
+    lay->HookClick([this](CCSPlayerController* player, CCSCustomHudLayout*, const char* panelId) {
+        HandleHudClick(player, panelId);
+    });
+    m_layout = lay->GetHandle();
+}
+
+void UiController::NotifyToast(CCSPlayerController* player, HudToastStyle style, const char* title, const char* text)
+{
+    if (!player) return;
+    if (m_customHudMgr && m_customHudMgr->IsAvailable())
+    {
+        m_customHudMgr->ShowToast(player->GetPlayerSlot(), style, title, text, 3.0f);
+        return;
+    }
+    char msg[256];
+    std::snprintf(msg, sizeof(msg), "[S2M Skins] %s: %s", title ? title : "", text ? text : "");
+    player->PrintToChat(msg);
+}
+
+bool UiController::OpenStudio(CCSPlayerController* player, SkinCategory cat)
+{
+    if (!player || player->IsBot() || !m_storage || !m_config)
+        return false;
+
+    const uint64_t steamId = player->GetSteamID();
+    if (steamId == 0) return false;
+
+    auto& state = m_storage->GetOrCreatePlayerState(steamId, player->GetSlot(), m_config->Config().studio.defaultUiMode);
+    if (state.preferredUiMode == UiMode::Html)
+    {
+        OpenHtmlMenu(player, cat);
+        return true;
+    }
+
+    EnsureHudLayout();
+    if (!m_layout.Get())
+    {
+        OpenHtmlMenu(player, cat);
+        return true;
+    }
+
+    state.ui.open = true;
+    state.ui.category = cat;
+    state.ui.page = 0;
+    state.ui.editingDefIndex = GetHeldWeaponDefIndex(player);
+    LoadDraftFromProfile(player, state);
+
+    if (m_studio)
+        m_studio->OpenSession(player, state);
+
+    SyncStudioHud(player, state);
+    if (auto* lay = m_layout.Get())
+    {
+        lay->SetHasClass("studio_root", "show", true, player);
+        lay->SetInputCaptureEnabled(true, player);
+    }
+    return true;
+}
+
+void UiController::CloseStudio(CCSPlayerController* player)
+{
+    if (!player || !m_storage) return;
+    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    if (state)
+        state->ui.open = false;
+
+    if (auto* lay = m_layout.Get())
+    {
+        lay->SetHasClass("studio_root", "show", false, player);
+        lay->SetInputCaptureEnabled(false, player);
+    }
+    if (m_studio)
+        m_studio->CloseSession(player);
+}
+
+void UiController::LoadDraftFromProfile(CCSPlayerController* player, PlayerSkinState& state)
+{
+    const int team = (state.ui.editTeam == kTeamCT) ? kTeamCT : kTeamT;
+    const auto& prof = state.ActiveProfile();
+    state.ui.draftExtras = prof.ExtrasForTeam(team);
+    const auto& wMap = prof.WeaponsForTeam(team);
+    if (auto it = wMap.find(state.ui.editingDefIndex); it != wMap.end())
+        state.ui.draftWeapon = it->second;
+    else
+    {
+        state.ui.draftWeapon = {};
+        state.ui.draftWeapon.defIndex = state.ui.editingDefIndex;
+        state.ui.draftWeapon.wear = 0.042f;
+    }
+    (void)player;
+}
+
+void UiController::ApplyDraftToProfile(CCSPlayerController* player, PlayerSkinState& state)
+{
+    auto& prof = state.ActiveProfile();
+    auto applyForTeam = [&](int team) {
+        if (state.ui.category == SkinCategory::Knives || state.ui.category == SkinCategory::Gloves ||
+            state.ui.category == SkinCategory::Agents || state.ui.category == SkinCategory::MusicKits ||
+            state.ui.category == SkinCategory::Pins || state.ui.category == SkinCategory::Graffiti)
+        {
+            prof.ExtrasForTeam(team) = state.ui.draftExtras;
+        }
+        else
+        {
+            state.ui.draftWeapon.defIndex = state.ui.editingDefIndex;
+            prof.WeaponsForTeam(team)[state.ui.editingDefIndex] = state.ui.draftWeapon;
+        }
+    };
+
+    if (state.ui.editTeam == kTeamBoth)
+    {
+        applyForTeam(kTeamT);
+        applyForTeam(kTeamCT);
+    }
+    else
+    {
+        applyForTeam(state.ui.editTeam);
+    }
+
+    state.dirty = true;
+    if (m_applier)
+        m_applier->ApplySpawnCosmetics(player);
+    if (m_studio)
+        m_studio->UpdatePreviewEntity(player, state);
+}
+
+std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPlayerController* player, const PlayerSkinState& state) const
+{
+    std::vector<DisplayEntry> entries;
+    if (!m_catalog) return entries;
+
+    const auto& prof = state.ActiveProfile();
+    const int team = (state.ui.editTeam == kTeamCT) ? kTeamCT : kTeamT;
+    const auto& wMap = prof.WeaponsForTeam(team);
+    const auto& ex = prof.ExtrasForTeam(team);
+
+    if (state.ui.category == SkinCategory::Weapons)
+    {
+        uint16_t defIdx = state.ui.editingDefIndex;
+        if (state.ui.filterMode == 2 && player)
+            defIdx = GetHeldWeaponDefIndex(player);
+
+        const auto* wDef = m_catalog->FindWeaponByDefIndex(defIdx);
+        const std::string wName = wDef ? wDef->displayName : "Silah";
+        int32_t equippedPaint = 0;
+        if (auto it = wMap.find(defIdx); it != wMap.end())
+            equippedPaint = it->second.paintKit;
+
+        for (const auto* pk : m_catalog->GetPaintsForWeapon(defIdx))
+        {
+            const std::string key = std::to_string(defIdx) + ":" + std::to_string(pk->id);
+            const bool fav = IsFavorite(state, "weapon", key);
+            if (state.ui.filterMode == 1 && !fav) continue;
+            entries.push_back({
+                wName, pk->displayName, RarityCssClass(pk->rarity),
+                defIdx, pk->id, "", 0, "", "weapon", key,
+                equippedPaint == pk->id, fav
+            });
+        }
+    }
+    else if (state.ui.category == SkinCategory::Knives)
+    {
+        for (const auto& k : m_catalog->Knives())
+        {
+            const std::string key = std::to_string(k.defIndex) + ":" + std::to_string(ex.knifePaint);
+            const bool fav = IsFavorite(state, "knife", std::to_string(k.defIndex));
+            if (state.ui.filterMode == 1 && !fav) continue;
+            entries.push_back({
+                "Bicak", k.displayName, "r-gold",
+                k.defIndex, ex.knifePaint > 0 ? ex.knifePaint : 415, k.modelPath, 0, "", "knife", std::to_string(k.defIndex),
+                ex.knifeDef == k.defIndex, fav
+            });
+        }
+    }
+    else if (state.ui.category == SkinCategory::Gloves)
+    {
+        for (const auto& g : m_catalog->Gloves())
+        {
+            const bool fav = IsFavorite(state, "glove", std::to_string(g.defIndex));
+            if (state.ui.filterMode == 1 && !fav) continue;
+            entries.push_back({
+                "Eldiven", g.displayName, "r-gold",
+                g.defIndex, ex.glovePaint > 0 ? ex.glovePaint : 10037, "", 0, "", "glove", std::to_string(g.defIndex),
+                ex.gloveDef == g.defIndex, fav
+            });
+        }
+    }
+    else if (state.ui.category == SkinCategory::Agents)
+    {
+        for (const auto& a : m_catalog->Agents())
+        {
+            const bool fav = IsFavorite(state, "agent", a.modelPath);
+            if (state.ui.filterMode == 1 && !fav) continue;
+            entries.push_back({
+                "Ajan", a.displayName, "r-covert",
+                a.defIndex, 0, a.modelPath, 0, "", "agent", a.modelPath,
+                ex.agentModel == a.modelPath, fav
+            });
+        }
+    }
+    else if (state.ui.category == SkinCategory::MusicKits || state.ui.category == SkinCategory::Pins || state.ui.category == SkinCategory::Graffiti)
+    {
+        for (const auto& mk : m_catalog->MusicKits())
+        {
+            entries.push_back({
+                "Muzik Kiti", mk.displayName, "r-milspec",
+                0, 0, "", mk.id, "", "music", std::to_string(mk.id),
+                ex.musicKit == mk.id, IsFavorite(state, "music", std::to_string(mk.id))
+            });
+        }
+        for (const auto& p : m_catalog->Pins())
+        {
+            entries.push_back({
+                "Pin", p.displayName, "r-classified",
+                p.defIndex, 0, "", p.defIndex, "", "pin", std::to_string(p.defIndex),
+                ex.pinId == p.defIndex, IsFavorite(state, "pin", std::to_string(p.defIndex))
+            });
+        }
+        for (const auto& gr : m_catalog->Graffiti())
+        {
+            entries.push_back({
+                "Grafiti", gr.displayName, "r-restricted",
+                0, 0, "", gr.id, "", "graffiti", std::to_string(gr.id),
+                ex.graffitiId == gr.id, IsFavorite(state, "graffiti", std::to_string(gr.id))
+            });
+        }
+    }
+    else if (state.ui.category == SkinCategory::WorkshopModels)
+    {
+        for (const auto& wm : m_catalog->WorkshopModels())
+        {
+            const bool fav = IsFavorite(state, "workshop", wm.id);
+            if (state.ui.filterMode == 1 && !fav) continue;
+            entries.push_back({
+                "Workshop", wm.displayName, "r-gold",
+                wm.targetDefIndex, 0, wm.modelPath, 0, wm.id, "workshop", wm.id,
+                ex.customKnifeModelId == wm.id || state.ui.draftWeapon.customModelId == wm.id, fav
+            });
+        }
+    }
+
+    return entries;
+}
+
+void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& state)
+{
+    auto* lay = m_layout.Get();
+    if (!lay || !player) return;
+
+    // Profile buttons
+    for (int i = 0; i < kMaxProfiles; ++i)
+    {
+        char pid[16];
+        std::snprintf(pid, sizeof(pid), "prof_%d", i);
+        lay->SetHasClass(pid, "active", (state.activeProfileSlot == i + 1), player);
+    }
+
+    // Team toggle
+    lay->SetHasClass("team_t", "active", state.ui.editTeam == kTeamT, player);
+    lay->SetHasClass("team_ct", "active", state.ui.editTeam == kTeamCT, player);
+    lay->SetHasClass("team_both", "active", state.ui.editTeam == kTeamBoth, player);
+
+    // Categories
+    lay->SetHasClass("cat_weapons", "active", state.ui.category == SkinCategory::Weapons, player);
+    lay->SetHasClass("cat_knives", "active", state.ui.category == SkinCategory::Knives, player);
+    lay->SetHasClass("cat_gloves", "active", state.ui.category == SkinCategory::Gloves, player);
+    lay->SetHasClass("cat_agents", "active", state.ui.category == SkinCategory::Agents, player);
+    lay->SetHasClass("cat_extras", "active", state.ui.category == SkinCategory::MusicKits, player);
+    lay->SetHasClass("cat_workshop", "active", state.ui.category == SkinCategory::WorkshopModels, player);
+
+    lay->SetHasClass("flt_all", "active", state.ui.filterMode == 0, player);
+    lay->SetHasClass("flt_fav", "active", state.ui.filterMode == 1, player);
+    lay->SetHasClass("flt_held", "active", state.ui.filterMode == 2, player);
+    lay->SetHasClass("btn_shuffle", "active", state.shuffleEnabled, player);
+
+    // Grid items (12 slots per page)
+    const auto entries = BuildCatalogEntries(player, state);
+    constexpr int kPerPage = 12;
+    const int totalPages = std::max(1, static_cast<int>((entries.size() + kPerPage - 1) / kPerPage));
+    state.ui.page = std::clamp(state.ui.page, 0, totalPages - 1);
+
+    for (int i = 0; i < kPerPage; ++i)
+    {
+        char cardId[16], wLbl[24], sLbl[24], badgeId[24];
+        std::snprintf(cardId, sizeof(cardId), "item_%d", i);
+        std::snprintf(wLbl, sizeof(wLbl), "item_%d_weapon", i);
+        std::snprintf(sLbl, sizeof(sLbl), "item_%d_name", i);
+        std::snprintf(badgeId, sizeof(badgeId), "item_%d_eq", i);
+
+        const size_t idx = static_cast<size_t>(state.ui.page * kPerPage + i);
+        if (idx < entries.size())
+        {
+            const auto& e = entries[idx];
+            lay->SetHasClass(cardId, "show", true, player);
+            lay->SetHasClass(cardId, "selected", (static_cast<int>(idx) == state.ui.selectedItemIdx), player);
+            lay->SetHasClass(cardId, "r-covert", e.rarityClass == "r-covert", player);
+            lay->SetHasClass(cardId, "r-classified", e.rarityClass == "r-classified", player);
+            lay->SetHasClass(cardId, "r-restricted", e.rarityClass == "r-restricted", player);
+            lay->SetHasClass(cardId, "r-milspec", e.rarityClass == "r-milspec", player);
+            lay->SetHasClass(cardId, "r-gold", e.rarityClass == "r-gold", player);
+            lay->SetHasClass(badgeId, "show", e.equipped, player);
+            lay->SetDialogVariableString(wLbl, "text", e.title.c_str(), player);
+            lay->SetDialogVariableString(sLbl, "text", e.subtitle.c_str(), player);
+        }
+        else
+        {
+            lay->SetHasClass(cardId, "show", false, player);
+        }
+    }
+
+    char pageBuf[32];
+    std::snprintf(pageBuf, sizeof(pageBuf), "%d / %d", state.ui.page + 1, totalPages);
+    lay->SetDialogVariableString("page_label", "text", pageBuf, player);
+
+    // Inspector tabs & telemetry
+    lay->SetHasClass("tab_general", "active", state.ui.inspectorTab == StudioInspectorTab::General, player);
+    lay->SetHasClass("tab_stickers", "active", state.ui.inspectorTab == StudioInspectorTab::Stickers, player);
+    lay->SetHasClass("tab_charm", "active", state.ui.inspectorTab == StudioInspectorTab::Charm, player);
+    lay->SetHasClass("panel_general", "show", state.ui.inspectorTab == StudioInspectorTab::General, player);
+    lay->SetHasClass("panel_stickers", "show", state.ui.inspectorTab == StudioInspectorTab::Stickers, player);
+    lay->SetHasClass("panel_charm", "show", state.ui.inspectorTab == StudioInspectorTab::Charm, player);
+
+    // Float 20 segments
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.4f (%s)", state.ui.draftWeapon.wear, WearTierLabel(state.ui.draftWeapon.wear));
+    lay->SetDialogVariableString("float_val", "text", buf, player);
+    const int floatFill = std::clamp(static_cast<int>(std::round(state.ui.draftWeapon.wear * 20.0f)), 1, 20);
+    for (int i = 0; i < 20; ++i)
+    {
+        char seg[20];
+        std::snprintf(seg, sizeof(seg), "float_seg_%d", i);
+        lay->SetHasClass(seg, "filled", i < floatFill, player);
+    }
+
+    // Seed 20 segments
+    std::snprintf(buf, sizeof(buf), "%d", state.ui.draftWeapon.seed);
+    lay->SetDialogVariableString("seed_val", "text", buf, player);
+    const int seedFill = std::clamp(static_cast<int>(std::round((static_cast<float>(state.ui.draftWeapon.seed) / 1000.0f) * 19.0f)), 0, 19);
+    for (int i = 0; i < 20; ++i)
+    {
+        char seg[20];
+        std::snprintf(seg, sizeof(seg), "seed_seg_%d", i);
+        lay->SetHasClass(seg, "filled", i <= seedFill, player);
+    }
+
+    lay->SetHasClass("btn_stattrak", "active", state.ui.draftWeapon.statTrakEnabled, player);
+    lay->SetDialogVariableString("nametag_val", "text", state.ui.draftWeapon.nameTag[0] ? state.ui.draftWeapon.nameTag : "Yok", player);
+
+    // Sticker slot & sliders
+    for (int i = 0; i < 5; ++i)
+    {
+        char sl[12];
+        std::snprintf(sl, sizeof(sl), "slot_%d", i);
+        lay->SetHasClass(sl, "active", state.ui.activeStickerSlot == i, player);
+    }
+    const auto& curSt = state.ui.draftWeapon.stickers[state.ui.activeStickerSlot];
+    std::snprintf(buf, sizeof(buf), "%.2f", curSt.offsetX);
+    lay->SetDialogVariableString("st_x_val", "text", buf, player);
+    std::snprintf(buf, sizeof(buf), "%.2f", curSt.offsetY);
+    lay->SetDialogVariableString("st_y_val", "text", buf, player);
+    std::snprintf(buf, sizeof(buf), "%.0f°", curSt.rotation);
+    lay->SetDialogVariableString("st_rot_val", "text", buf, player);
+    std::snprintf(buf, sizeof(buf), "%.2fx", curSt.scale);
+    lay->SetDialogVariableString("st_scale_val", "text", buf, player);
+    std::snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(std::round(curSt.wear * 100.0f)));
+    lay->SetDialogVariableString("st_wear_val", "text", buf, player);
+
+    const int stXIdx = std::clamp(static_cast<int>(std::round((curSt.offsetX + 0.5f) * 15.0f)), 0, 15);
+    const int stYIdx = std::clamp(static_cast<int>(std::round((curSt.offsetY + 0.5f) * 11.0f)), 0, 11);
+    const int stRotIdx = std::clamp(static_cast<int>(curSt.rotation / 15.0f), 0, 23);
+    const int stScaleIdx = std::clamp(static_cast<int>(std::round((curSt.scale - 0.6f) / 0.1f)), 0, 9);
+    const int stWearIdx = std::clamp(static_cast<int>(std::round(curSt.wear * 9.0f)), 0, 9);
+
+    for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "st_x_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stXIdx, player); }
+    for (int i = 0; i < 12; ++i) { std::snprintf(buf, sizeof(buf), "st_y_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stYIdx, player); }
+    for (int i = 0; i < 24; ++i) { std::snprintf(buf, sizeof(buf), "st_rot_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stRotIdx, player); }
+    for (int i = 0; i < 10; ++i) { std::snprintf(buf, sizeof(buf), "st_scale_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stScaleIdx, player); }
+    for (int i = 0; i < 10; ++i) { std::snprintf(buf, sizeof(buf), "st_wear_seg_%d", i); lay->SetHasClass(buf, "filled", i <= stWearIdx, player); }
+
+    // Charm sliders
+    const auto& ch = state.ui.draftWeapon.charm;
+    std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetX);
+    lay->SetDialogVariableString("ch_x_val", "text", buf, player);
+    std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetY);
+    lay->SetDialogVariableString("ch_y_val", "text", buf, player);
+    std::snprintf(buf, sizeof(buf), "%.2f", ch.offsetZ);
+    lay->SetDialogVariableString("ch_z_val", "text", buf, player);
+    std::snprintf(buf, sizeof(buf), "%u", ch.seed);
+    lay->SetDialogVariableString("ch_seed_val", "text", buf, player);
+
+    const int chXIdx = std::clamp(static_cast<int>(std::round((ch.offsetX + 0.5f) * 15.0f)), 0, 15);
+    const int chYIdx = std::clamp(static_cast<int>(std::round((ch.offsetY + 0.5f) * 11.0f)), 0, 11);
+    const int chZIdx = std::clamp(static_cast<int>(std::round((ch.offsetZ + 0.5f) * 10.0f)), 0, 10);
+    const int chSeedIdx = std::clamp(static_cast<int>(std::round((static_cast<float>(ch.seed) / 99999.0f) * 15.0f)), 0, 15);
+    for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "ch_x_seg_%d", i); lay->SetHasClass(buf, "filled", i <= chXIdx, player); }
+    for (int i = 0; i < 12; ++i) { std::snprintf(buf, sizeof(buf), "ch_y_seg_%d", i); lay->SetHasClass(buf, "filled", i <= chYIdx, player); }
+    for (int i = 0; i < 11; ++i) { std::snprintf(buf, sizeof(buf), "ch_z_seg_%d", i); lay->SetHasClass(buf, "filled", i <= chZIdx, player); }
+    for (int i = 0; i < 16; ++i) { std::snprintf(buf, sizeof(buf), "ch_seed_seg_%d", i); lay->SetHasClass(buf, "filled", i <= chSeedIdx, player); }
+
+    // Click-grid visibility (only when Sticker or Charm tab active & grid toggle on)
+    const bool showGrid = state.ui.showClickGrid &&
+        (state.ui.inspectorTab == StudioInspectorTab::Stickers || state.ui.inspectorTab == StudioInspectorTab::Charm);
+    lay->SetHasClass("click_grid", "show", showGrid, player);
+    lay->SetHasClass("btn_toggle_grid", "active", state.ui.showClickGrid, player);
+    lay->SetHasClass("btn_view_mode", "active", state.ui.firstPersonMode, player);
+}
+
+void UiController::HandleHudClick(CCSPlayerController* player, const char* panelId)
+{
+    if (!player || !panelId || !m_storage) return;
+    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    if (!state) return;
+
+    const std::string id(panelId);
+
+    if (id == "btn_close")
+    {
+        CloseStudio(player);
+        return;
+    }
+
+    if (id.rfind("prof_", 0) == 0)
+    {
+        const int idx = std::atoi(id.c_str() + 5);
+        if (idx >= 0 && idx < kMaxProfiles)
+        {
+            state->activeProfileSlot = idx + 1;
+            state->dirty = true;
+            LoadDraftFromProfile(player, *state);
+            if (m_applier) m_applier->ApplySpawnCosmetics(player);
+            NotifyToast(player, HudToastStyle::Info, "Profil", state->ActiveProfile().name.c_str());
+        }
+    }
+    else if (id == "team_t") { state->ui.editTeam = kTeamT; LoadDraftFromProfile(player, *state); }
+    else if (id == "team_ct") { state->ui.editTeam = kTeamCT; LoadDraftFromProfile(player, *state); }
+    else if (id == "team_both") { state->ui.editTeam = kTeamBoth; LoadDraftFromProfile(player, *state); }
+    else if (id == "cat_weapons") { state->ui.category = SkinCategory::Weapons; state->ui.page = 0; }
+    else if (id == "cat_knives") { state->ui.category = SkinCategory::Knives; state->ui.page = 0; }
+    else if (id == "cat_gloves") { state->ui.category = SkinCategory::Gloves; state->ui.page = 0; }
+    else if (id == "cat_agents") { state->ui.category = SkinCategory::Agents; state->ui.page = 0; }
+    else if (id == "cat_extras") { state->ui.category = SkinCategory::MusicKits; state->ui.page = 0; }
+    else if (id == "cat_workshop") { state->ui.category = SkinCategory::WorkshopModels; state->ui.page = 0; }
+    else if (id == "flt_all") { state->ui.filterMode = 0; state->ui.page = 0; }
+    else if (id == "flt_fav") { state->ui.filterMode = 1; state->ui.page = 0; }
+    else if (id == "flt_held") { state->ui.filterMode = 2; state->ui.page = 0; }
+    else if (id == "btn_shuffle")
+    {
+        state->shuffleEnabled = !state->shuffleEnabled;
+        state->dirty = true;
+        NotifyToast(player, HudToastStyle::Info, "Shuffle", state->shuffleEnabled ? "Round basi rastgele favori aktif." : "Devre disi.");
+    }
+    else if (id == "page_prev") { if (state->ui.page > 0) state->ui.page--; }
+    else if (id == "page_next") { state->ui.page++; }
+    else if (id.rfind("item_", 0) == 0)
+    {
+        const int localIdx = std::atoi(id.c_str() + 5);
+        const auto entries = BuildCatalogEntries(player, *state);
+        const size_t idx = static_cast<size_t>(state->ui.page * 12 + localIdx);
+        if (idx < entries.size())
+        {
+            const auto& e = entries[idx];
+            state->ui.selectedItemIdx = static_cast<int>(idx);
+            if (state->ui.category == SkinCategory::Weapons)
+            {
+                state->ui.editingDefIndex = e.defIndex;
+                state->ui.draftWeapon.defIndex = e.defIndex;
+                state->ui.draftWeapon.paintKit = e.paintKit;
+            }
+            else if (state->ui.category == SkinCategory::Knives)
+            {
+                state->ui.draftExtras.knifeDef = e.defIndex;
+                state->ui.draftExtras.knifePaint = e.paintKit;
+                state->ui.draftExtras.customKnifeModelId[0] = '\0';
+            }
+            else if (state->ui.category == SkinCategory::Gloves)
+            {
+                state->ui.draftExtras.gloveDef = e.defIndex;
+                state->ui.draftExtras.glovePaint = e.paintKit;
+            }
+            else if (state->ui.category == SkinCategory::Agents)
+            {
+                std::snprintf(state->ui.draftExtras.agentModel, sizeof(state->ui.draftExtras.agentModel), "%s", e.modelPath.c_str());
+            }
+            else if (state->ui.category == SkinCategory::WorkshopModels)
+            {
+                if (e.defIndex >= 500)
+                    std::snprintf(state->ui.draftExtras.customKnifeModelId, sizeof(state->ui.draftExtras.customKnifeModelId), "%s", e.customModelId.c_str());
+                else
+                    std::snprintf(state->ui.draftWeapon.customModelId, sizeof(state->ui.draftWeapon.customModelId), "%s", e.customModelId.c_str());
+            }
+            else if (e.favType == "music") state->ui.draftExtras.musicKit = static_cast<uint16_t>(e.extraId);
+            else if (e.favType == "pin") state->ui.draftExtras.pinId = e.extraId;
+            else if (e.favType == "graffiti") state->ui.draftExtras.graffitiId = e.extraId;
+
+            ApplyDraftToProfile(player, *state);
+        }
+    }
+    else if (id == "tab_general") state->ui.inspectorTab = StudioInspectorTab::General;
+    else if (id == "tab_stickers") state->ui.inspectorTab = StudioInspectorTab::Stickers;
+    else if (id == "tab_charm") state->ui.inspectorTab = StudioInspectorTab::Charm;
+    else if (id == "rot_left" && m_studio) m_studio->RotateYaw(player, *state, -15.0f);
+    else if (id == "rot_right" && m_studio) m_studio->RotateYaw(player, *state, 15.0f);
+    else if (id == "flip_side" && m_studio) m_studio->FlipSide(player, *state);
+    else if (id == "btn_inspect_anim" && m_studio) m_studio->TriggerInspect(player, *state);
+    else if (id == "btn_view_mode" && m_studio) m_studio->ToggleViewMode(player, *state);
+    else if (id == "btn_toggle_grid") state->ui.showClickGrid = !state->ui.showClickGrid;
+    else if (id.rfind("grid_", 0) == 0)
+    {
+        int col = 0, row = 0;
+        if (std::sscanf(id.c_str(), "grid_%d_%d", &col, &row) == 2)
+        {
+            const float normX = -0.5f + (static_cast<float>(col) / 11.0f);
+            const float normY = -0.5f + (static_cast<float>(row) / 4.0f);
+            if (state->ui.inspectorTab == StudioInspectorTab::Stickers)
+            {
+                auto& st = state->ui.draftWeapon.stickers[state->ui.activeStickerSlot];
+                if (st.id == 0 && m_catalog && !m_catalog->Stickers().empty())
+                    st.id = m_catalog->Stickers()[0].id;
+                st.offsetX = normX;
+                st.offsetY = normY;
+                ApplyDraftToProfile(player, *state);
+            }
+            else if (state->ui.inspectorTab == StudioInspectorTab::Charm)
+            {
+                if (state->ui.draftWeapon.charm.id == 0 && m_catalog && !m_catalog->Charms().empty())
+                    state->ui.draftWeapon.charm.id = m_catalog->Charms()[0].id;
+                state->ui.draftWeapon.charm.offsetX = normX;
+                state->ui.draftWeapon.charm.offsetY = normY;
+                ApplyDraftToProfile(player, *state);
+            }
+        }
+    }
+    else if (id.rfind("float_seg_", 0) == 0)
+    {
+        const int seg = std::atoi(id.c_str() + 10);
+        state->ui.draftWeapon.wear = std::clamp((static_cast<float>(seg) + 0.5f) / 20.0f, 0.0001f, 1.0f);
+        ApplyDraftToProfile(player, *state);
+    }
+    else if (id == "wear_fn") { state->ui.draftWeapon.wear = 0.015f; ApplyDraftToProfile(player, *state); }
+    else if (id == "wear_mw") { state->ui.draftWeapon.wear = 0.095f; ApplyDraftToProfile(player, *state); }
+    else if (id == "wear_ft") { state->ui.draftWeapon.wear = 0.220f; ApplyDraftToProfile(player, *state); }
+    else if (id == "wear_ww") { state->ui.draftWeapon.wear = 0.400f; ApplyDraftToProfile(player, *state); }
+    else if (id == "wear_bs") { state->ui.draftWeapon.wear = 0.780f; ApplyDraftToProfile(player, *state); }
+    else if (id == "float_nudge_m01") { state->ui.draftWeapon.wear = std::max(0.0001f, state->ui.draftWeapon.wear - 0.01f); ApplyDraftToProfile(player, *state); }
+    else if (id == "float_nudge_m001") { state->ui.draftWeapon.wear = std::max(0.0001f, state->ui.draftWeapon.wear - 0.001f); ApplyDraftToProfile(player, *state); }
+    else if (id == "float_nudge_p001") { state->ui.draftWeapon.wear = std::min(1.0f, state->ui.draftWeapon.wear + 0.001f); ApplyDraftToProfile(player, *state); }
+    else if (id == "float_nudge_p01") { state->ui.draftWeapon.wear = std::min(1.0f, state->ui.draftWeapon.wear + 0.01f); ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("seed_seg_", 0) == 0)
+    {
+        const int seg = std::atoi(id.c_str() + 9);
+        state->ui.draftWeapon.seed = static_cast<int32_t>(std::round((static_cast<float>(seg) / 19.0f) * 1000.0f));
+        ApplyDraftToProfile(player, *state);
+    }
+    else if (id == "seed_nudge_m100") { state->ui.draftWeapon.seed = std::max(0, state->ui.draftWeapon.seed - 100); ApplyDraftToProfile(player, *state); }
+    else if (id == "seed_nudge_m10") { state->ui.draftWeapon.seed = std::max(0, state->ui.draftWeapon.seed - 10); ApplyDraftToProfile(player, *state); }
+    else if (id == "seed_nudge_m1") { state->ui.draftWeapon.seed = std::max(0, state->ui.draftWeapon.seed - 1); ApplyDraftToProfile(player, *state); }
+    else if (id == "seed_nudge_p1") { state->ui.draftWeapon.seed = std::min(1000, state->ui.draftWeapon.seed + 1); ApplyDraftToProfile(player, *state); }
+    else if (id == "seed_nudge_p10") { state->ui.draftWeapon.seed = std::min(1000, state->ui.draftWeapon.seed + 10); ApplyDraftToProfile(player, *state); }
+    else if (id == "seed_nudge_p100") { state->ui.draftWeapon.seed = std::min(1000, state->ui.draftWeapon.seed + 100); ApplyDraftToProfile(player, *state); }
+    else if (id == "seed_rand")
+    {
+        static std::mt19937 rng{ std::random_device{}() };
+        state->ui.draftWeapon.seed = static_cast<int32_t>(rng() % 1001);
+        ApplyDraftToProfile(player, *state);
+    }
+    else if (id == "seed_chat")
+    {
+        state->pendingPrompt = PendingChatPrompt::PatternSeed;
+        CloseStudio(player);
+        player->PrintToChat("[S2M Skins] Chate 0-1000 arasi Pattern Seed yazin (iptal icin: iptal):");
+        return;
+    }
+    else if (id == "ch_seed_chat")
+    {
+        state->pendingPrompt = PendingChatPrompt::CharmSeed;
+        CloseStudio(player);
+        player->PrintToChat("[S2M Skins] Chate 1-99999 arasi Charm Seed yazin (iptal icin: iptal):");
+        return;
+    }
+    else if (id == "btn_nametag")
+    {
+        state->pendingPrompt = PendingChatPrompt::NameTag;
+        CloseStudio(player);
+        player->PrintToChat("[S2M Skins] Chate yeni NameTag yazin (temizlemek icin: temizle):");
+        return;
+    }
+    else if (id == "btn_inspect")
+    {
+        state->pendingPrompt = PendingChatPrompt::InspectUrl;
+        CloseStudio(player);
+        player->PrintToChat("[S2M Skins] Chate Steam inspect linkini yapistirin:");
+        return;
+    }
+    else if (id == "btn_stattrak")
+    {
+        state->ui.draftWeapon.statTrakEnabled = !state->ui.draftWeapon.statTrakEnabled;
+        ApplyDraftToProfile(player, *state);
+    }
+    else if (id == "btn_fav_cur")
+    {
+        const auto entries = BuildCatalogEntries(player, *state);
+        if (state->ui.selectedItemIdx >= 0 && state->ui.selectedItemIdx < static_cast<int>(entries.size()))
+        {
+            const auto& e = entries[state->ui.selectedItemIdx];
+            ToggleFavorite(*state, e.favType, e.favKey);
+            NotifyToast(player, HudToastStyle::Info, "Favoriler", "Favori durumu guncellendi.");
+        }
+    }
+    else if (id.rfind("slot_", 0) == 0) { state->ui.activeStickerSlot = std::clamp(std::atoi(id.c_str() + 5), 0, 4); }
+    else if (id == "st_clear") { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot] = {}; ApplyDraftToProfile(player, *state); }
+    else if (id == "st_reset")
+    {
+        auto& st = state->ui.draftWeapon.stickers[state->ui.activeStickerSlot];
+        st.offsetX = 0.0f; st.offsetY = 0.0f; st.rotation = 0.0f; st.scale = 1.0f; st.wear = 0.0f;
+        ApplyDraftToProfile(player, *state);
+    }
+    else if (id.rfind("st_pick_", 0) == 0 && m_catalog)
+    {
+        const int idx = std::atoi(id.c_str() + 8);
+        if (idx >= 0 && idx < static_cast<int>(m_catalog->Stickers().size()))
+        {
+            state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].id = m_catalog->Stickers()[idx].id;
+            ApplyDraftToProfile(player, *state);
+        }
+    }
+    else if (id.rfind("st_x_seg_", 0) == 0) { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetX = -0.5f + (std::atoi(id.c_str() + 9) / 15.0f); ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("st_y_seg_", 0) == 0) { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetY = -0.5f + (std::atoi(id.c_str() + 9) / 11.0f); ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("st_rot_seg_", 0) == 0) { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].rotation = static_cast<float>(std::atoi(id.c_str() + 11) * 15); ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("st_scale_seg_", 0) == 0) { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].scale = 0.6f + std::atoi(id.c_str() + 13) * 0.1f; ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("st_wear_seg_", 0) == 0) { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].wear = std::atoi(id.c_str() + 12) / 9.0f; ApplyDraftToProfile(player, *state); }
+    else if (id == "st_x_m") { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetX = std::max(-0.5f, state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetX - 0.05f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_x_p") { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetX = std::min(0.5f, state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetX + 0.05f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_y_m") { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetY = std::max(-0.5f, state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetY - 0.05f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_y_p") { state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetY = std::min(0.5f, state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].offsetY + 0.05f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_rot_m15") { auto& r = state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].rotation; r = std::fmod(r - 15.0f + 360.0f, 360.0f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_rot_m5") { auto& r = state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].rotation; r = std::fmod(r - 5.0f + 360.0f, 360.0f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_rot_p5") { auto& r = state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].rotation; r = std::fmod(r + 5.0f, 360.0f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_rot_p15") { auto& r = state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].rotation; r = std::fmod(r + 15.0f, 360.0f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_scale_m") { auto& s = state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].scale; s = std::max(0.6f, s - 0.1f); ApplyDraftToProfile(player, *state); }
+    else if (id == "st_scale_p") { auto& s = state->ui.draftWeapon.stickers[state->ui.activeStickerSlot].scale; s = std::min(1.5f, s + 0.1f); ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_clear") { state->ui.draftWeapon.charm = {}; ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_reset") { state->ui.draftWeapon.charm.offsetX = 0; state->ui.draftWeapon.charm.offsetY = 0; state->ui.draftWeapon.charm.offsetZ = 0; state->ui.draftWeapon.charm.seed = 1; ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("ch_pick_", 0) == 0 && m_catalog)
+    {
+        const int idx = std::atoi(id.c_str() + 8);
+        if (idx >= 0 && idx < static_cast<int>(m_catalog->Charms().size()))
+        {
+            state->ui.draftWeapon.charm.id = m_catalog->Charms()[idx].id;
+            ApplyDraftToProfile(player, *state);
+        }
+    }
+    else if (id.rfind("ch_x_seg_", 0) == 0) { state->ui.draftWeapon.charm.offsetX = -0.5f + (std::atoi(id.c_str() + 9) / 15.0f); ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("ch_y_seg_", 0) == 0) { state->ui.draftWeapon.charm.offsetY = -0.5f + (std::atoi(id.c_str() + 9) / 11.0f); ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("ch_z_seg_", 0) == 0) { state->ui.draftWeapon.charm.offsetZ = -0.5f + (std::atoi(id.c_str() + 9) / 10.0f); ApplyDraftToProfile(player, *state); }
+    else if (id.rfind("ch_seed_seg_", 0) == 0) { state->ui.draftWeapon.charm.seed = std::max(1u, static_cast<uint32_t>(std::round((std::atoi(id.c_str() + 12) / 15.0f) * 99999.0f))); ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_x_m") { state->ui.draftWeapon.charm.offsetX = std::max(-0.5f, state->ui.draftWeapon.charm.offsetX - 0.05f); ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_x_p") { state->ui.draftWeapon.charm.offsetX = std::min(0.5f, state->ui.draftWeapon.charm.offsetX + 0.05f); ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_y_m") { state->ui.draftWeapon.charm.offsetY = std::max(-0.5f, state->ui.draftWeapon.charm.offsetY - 0.05f); ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_y_p") { state->ui.draftWeapon.charm.offsetY = std::min(0.5f, state->ui.draftWeapon.charm.offsetY + 0.05f); ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_z_m") { state->ui.draftWeapon.charm.offsetZ = std::max(-0.5f, state->ui.draftWeapon.charm.offsetZ - 0.1f); ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_z_p") { state->ui.draftWeapon.charm.offsetZ = std::min(0.5f, state->ui.draftWeapon.charm.offsetZ + 0.1f); ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_seed_m500") { state->ui.draftWeapon.charm.seed = (state->ui.draftWeapon.charm.seed > 500) ? state->ui.draftWeapon.charm.seed - 500 : 1; ApplyDraftToProfile(player, *state); }
+    else if (id == "ch_seed_p500") { state->ui.draftWeapon.charm.seed = std::min(99999u, state->ui.draftWeapon.charm.seed + 500); ApplyDraftToProfile(player, *state); }
+    else if (id == "btn_share")
+    {
+        const std::string code = InspectCodec::EncodeShareCode(state->ActiveProfile());
+        state->ActiveProfile().shareCode = code;
+        state->dirty = true;
+        char msg[256];
+        std::snprintf(msg, sizeof(msg), "[S2M Skins] Paylasim Kodunuz: %s (!loadout import <kod>)", code.c_str());
+        player->PrintToChat(msg);
+        NotifyToast(player, HudToastStyle::Success, "Paylasim Kodu", code.c_str());
+    }
+    else if (id == "btn_apply")
+    {
+        ApplyDraftToProfile(player, *state);
+        NotifyToast(player, HudToastStyle::Success, "Uygulandi", "Kozmetik seciminiz anlik uygulandi.");
+    }
+    else if (id == "btn_reset_all")
+    {
+        state->ui.draftWeapon.wear = 0.042f;
+        state->ui.draftWeapon.seed = 0;
+        state->ui.draftWeapon.nameTag[0] = '\0';
+        std::memset(state->ui.draftWeapon.stickers, 0, sizeof(state->ui.draftWeapon.stickers));
+        state->ui.draftWeapon.charm = {};
+        ApplyDraftToProfile(player, *state);
+        NotifyToast(player, HudToastStyle::Neutral, "Sifirlandi", "Silah ozellestirmesi sifirlandi.");
+    }
+
+    SyncStudioHud(player, *state);
+}
+
+void UiController::OpenHtmlMenu(CCSPlayerController* player, SkinCategory cat)
+{
+    if (!player || !g_pSource2ModMenus || !m_storage) return;
+    auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), UiMode::Html);
+    state.ui.category = cat;
+    state.ui.editingDefIndex = GetHeldWeaponDefIndex(player);
+    LoadDraftFromProfile(player, state);
+
+    auto menu = std::make_unique<CenterHtmlMenu>("S2M WeaponSkins // Hizli Menu");
+    const auto entries = BuildCatalogEntries(player, state);
+
+    for (size_t i = 0; i < entries.size() && i < 30; ++i)
+    {
+        const auto e = entries[i];
+        std::string label = e.title + " | " + e.subtitle + (e.equipped ? " [TAKILI]" : "");
+        menu->AddMenuOption(label, [this, e](CCSPlayerController* p, ChatMenuOption&) {
+            if (!p || !m_storage) return;
+            auto* st = m_storage->GetPlayerState(p->GetSteamID());
+            if (!st) return;
+            if (st->ui.category == SkinCategory::Weapons)
+            {
+                st->ui.draftWeapon.defIndex = e.defIndex;
+                st->ui.draftWeapon.paintKit = e.paintKit;
+            }
+            else if (st->ui.category == SkinCategory::Knives)
+            {
+                st->ui.draftExtras.knifeDef = e.defIndex;
+                st->ui.draftExtras.knifePaint = e.paintKit;
+            }
+            else if (st->ui.category == SkinCategory::Gloves)
+            {
+                st->ui.draftExtras.gloveDef = e.defIndex;
+                st->ui.draftExtras.glovePaint = e.paintKit;
+            }
+            else if (st->ui.category == SkinCategory::Agents)
+            {
+                std::snprintf(st->ui.draftExtras.agentModel, sizeof(st->ui.draftExtras.agentModel), "%s", e.modelPath.c_str());
+            }
+            ApplyDraftToProfile(p, *st);
+            NotifyToast(p, HudToastStyle::Success, "Uygulandi", e.subtitle.c_str());
+        });
+    }
+
+    CenterHtmlMenu* raw = menu.get();
+    m_activeHtmlMenus.push_back(std::move(menu));
+    if (m_activeHtmlMenus.size() > 64)
+        m_activeHtmlMenus.erase(m_activeHtmlMenus.begin());
+    g_pSource2ModMenus->OpenCenterHtmlMenu(player, raw);
+}
+
+HookReturn<void> UiController::OnPlayerChat(PlayerChatContext& ctx, bool post)
+{
+    (void)post;
+    if (!ctx.controller || !ctx.message || !m_storage)
+        return Action::Ignore;
+
+    auto* state = m_storage->GetPlayerState(ctx.controller->GetSteamID());
+    if (!state || state->pendingPrompt == PendingChatPrompt::None)
+        return Action::Ignore;
+
+    const PendingChatPrompt mode = state->pendingPrompt;
+    state->pendingPrompt = PendingChatPrompt::None;
+    const std::string line(ctx.message);
+
+    if (line == "iptal" || line == "cancel")
+    {
+        OpenStudio(ctx.controller, state->ui.category);
+        return Action::Supersede;
+    }
+
+    if (mode == PendingChatPrompt::PatternSeed)
+    {
+        state->ui.draftWeapon.seed = std::clamp(std::atoi(line.c_str()), 0, 1000);
+        ApplyDraftToProfile(ctx.controller, *state);
+        NotifyToast(ctx.controller, HudToastStyle::Success, "Pattern Seed", line.c_str());
+    }
+    else if (mode == PendingChatPrompt::CharmSeed)
+    {
+        state->ui.draftWeapon.charm.seed = static_cast<uint32_t>(std::clamp(std::atoi(line.c_str()), 1, 99999));
+        ApplyDraftToProfile(ctx.controller, *state);
+        NotifyToast(ctx.controller, HudToastStyle::Success, "Charm Seed", line.c_str());
+    }
+    else if (mode == PendingChatPrompt::NameTag)
+    {
+        if (line == "temizle" || line == "clear")
+            state->ui.draftWeapon.nameTag[0] = '\0';
+        else
+            std::snprintf(state->ui.draftWeapon.nameTag, sizeof(state->ui.draftWeapon.nameTag), "%s", line.c_str());
+        ApplyDraftToProfile(ctx.controller, *state);
+        NotifyToast(ctx.controller, HudToastStyle::Success, "NameTag", state->ui.draftWeapon.nameTag[0] ? state->ui.draftWeapon.nameTag : "Temizlendi");
+    }
+    else if (mode == PendingChatPrompt::InspectUrl)
+    {
+        if (auto dec = InspectCodec::DecodeInspectLink(line))
+        {
+            state->ui.editingDefIndex = dec->defIndex;
+            state->ui.draftWeapon.defIndex = dec->defIndex;
+            state->ui.draftWeapon.paintKit = dec->paintKit;
+            state->ui.draftWeapon.wear = dec->wear;
+            state->ui.draftWeapon.seed = dec->seed;
+            state->ui.draftWeapon.statTrakEnabled = dec->hasStatTrak;
+            state->ui.draftWeapon.statTrakKills = dec->statTrakKills;
+            std::snprintf(state->ui.draftWeapon.nameTag, sizeof(state->ui.draftWeapon.nameTag), "%s", dec->customName.c_str());
+            for (int i = 0; i < 5; ++i) state->ui.draftWeapon.stickers[i] = dec->stickers[i];
+            state->ui.draftWeapon.charm = dec->charm;
+            ApplyDraftToProfile(ctx.controller, *state);
+            NotifyToast(ctx.controller, HudToastStyle::Success, "Inspect", "Skin ve stickerlar iceri aktarildi.");
+        }
+        else
+        {
+            NotifyToast(ctx.controller, HudToastStyle::Danger, "Inspect", "Gecersiz veya desteklenmeyen inspect linki.");
+        }
+    }
+
+    OpenStudio(ctx.controller, state->ui.category);
+    return Action::Supersede;
+}
+
+void UiController::RegisterCommands()
+{
+    if (!g_pSource2ModCommands) return;
+
+    auto bindStudio = [&](const char* cmd, SkinCategory cat) {
+        g_pSource2ModCommands->RegisterConCommand(cmd, [this, cat](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
+            CmdOpenStudio(ctx, args, cat);
+        });
+    };
+
+    bindStudio("ws", SkinCategory::Weapons);
+    bindStudio("skins", SkinCategory::Weapons);
+    bindStudio("knife", SkinCategory::Knives);
+    bindStudio("bicak", SkinCategory::Knives);
+    bindStudio("gloves", SkinCategory::Gloves);
+    bindStudio("eldiven", SkinCategory::Gloves);
+    bindStudio("sticker", SkinCategory::Stickers);
+    bindStudio("charm", SkinCategory::Charms);
+    bindStudio("music", SkinCategory::MusicKits);
+    bindStudio("pin", SkinCategory::Pins);
+    bindStudio("graffiti", SkinCategory::Graffiti);
+
+    g_pSource2ModCommands->RegisterConCommand("float", [this](const auto& c, const auto& a, bool) { CmdSetFloat(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("seed", [this](const auto& c, const auto& a, bool) { CmdSetSeed(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("nametag", [this](const auto& c, const auto& a, bool) { CmdSetNameTag(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("inspect", [this](const auto& c, const auto& a, bool) { CmdInspectLink(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("copy", [this](const auto& c, const auto& a, bool) { CmdCopyPlayer(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("loadout", [this](const auto& c, const auto& a, bool) { CmdLoadout(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("shuffle", [this](const auto& c, const auto& a, bool) { CmdToggleShuffle(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("agents", [this](const auto& c, const auto& a, bool) { CmdAgents(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("ajan", [this](const auto& c, const auto& a, bool) { CmdAgents(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("wp", [this](const auto& c, const auto& a, bool) { CmdReloadMe(c, a); });
+    g_pSource2ModCommands->RegisterConCommand("s2m_skins_reload", [this](const auto& c, const auto& a, bool) { CmdAdminReload(c, a); }, "s2m_skins.admin");
+    g_pSource2ModCommands->RegisterConCommand("s2m_skins_catalog_stats", [this](const auto& c, const auto& a, bool) { CmdCatalogStats(c, a); }, "s2m_skins.admin");
+}
+
+void UiController::CmdOpenStudio(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, SkinCategory cat)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player) return;
+
+    if (cat == SkinCategory::Graffiti && args.ArgC() >= 2 && std::string(args.Arg(1)) == "spray")
+    {
+        if (m_applier) m_applier->SpawnGraffiti(player);
+        return;
+    }
+
+    if (cat == SkinCategory::Charms && args.ArgC() >= 3 && std::string(args.Arg(1)) == "seed" && m_storage)
+    {
+        auto* state = m_storage->GetPlayerState(player->GetSteamID());
+        if (state)
+        {
+            state->ui.editingDefIndex = GetHeldWeaponDefIndex(player);
+            LoadDraftFromProfile(player, *state);
+            state->ui.draftWeapon.charm.seed = static_cast<uint32_t>(std::clamp(std::atoi(args.Arg(2)), 1, 99999));
+            ApplyDraftToProfile(player, *state);
+            NotifyToast(player, HudToastStyle::Success, "Charm Seed", args.Arg(2));
+            return;
+        }
+    }
+
+    OpenStudio(player, cat);
+}
+
+void UiController::CmdSetFloat(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage) return;
+    if (args.ArgC() < 2) { OpenStudio(player, SkinCategory::Weapons); return; }
+
+    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    if (!state) return;
+    state->ui.editingDefIndex = GetHeldWeaponDefIndex(player);
+    LoadDraftFromProfile(player, *state);
+    state->ui.draftWeapon.wear = std::clamp(std::strtof(args.Arg(1), nullptr), 0.0001f, 1.0f);
+    ApplyDraftToProfile(player, *state);
+    NotifyToast(player, HudToastStyle::Success, "Float", args.Arg(1));
+}
+
+void UiController::CmdSetSeed(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage) return;
+    if (args.ArgC() < 2) { OpenStudio(player, SkinCategory::Weapons); return; }
+
+    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    if (!state) return;
+    state->ui.editingDefIndex = GetHeldWeaponDefIndex(player);
+    LoadDraftFromProfile(player, *state);
+    state->ui.draftWeapon.seed = std::clamp(std::atoi(args.Arg(1)), 0, 1000);
+    ApplyDraftToProfile(player, *state);
+    NotifyToast(player, HudToastStyle::Success, "Pattern Seed", args.Arg(1));
+}
+
+void UiController::CmdSetNameTag(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage) return;
+    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    if (!state) return;
+
+    state->ui.editingDefIndex = GetHeldWeaponDefIndex(player);
+    LoadDraftFromProfile(player, *state);
+    std::snprintf(state->ui.draftWeapon.nameTag, sizeof(state->ui.draftWeapon.nameTag), "%s", args.ArgC() >= 2 ? args.ArgS() : "");
+    ApplyDraftToProfile(player, *state);
+    NotifyToast(player, HudToastStyle::Success, "NameTag", state->ui.draftWeapon.nameTag[0] ? state->ui.draftWeapon.nameTag : "Temizlendi");
+}
+
+void UiController::CmdInspectLink(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage || args.ArgC() < 2) return;
+    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    if (!state) return;
+
+    auto dec = InspectCodec::DecodeInspectLink(args.ArgS());
+    if (!dec)
+    {
+        NotifyToast(player, HudToastStyle::Danger, "Inspect", "Gecersiz inspect linki.");
+        return;
+    }
+
+    state->ui.editingDefIndex = dec->defIndex;
+    state->ui.draftWeapon.defIndex = dec->defIndex;
+    state->ui.draftWeapon.paintKit = dec->paintKit;
+    state->ui.draftWeapon.wear = dec->wear;
+    state->ui.draftWeapon.seed = dec->seed;
+    state->ui.draftWeapon.statTrakEnabled = dec->hasStatTrak;
+    state->ui.draftWeapon.statTrakKills = dec->statTrakKills;
+    std::snprintf(state->ui.draftWeapon.nameTag, sizeof(state->ui.draftWeapon.nameTag), "%s", dec->customName.c_str());
+    for (int i = 0; i < 5; ++i) state->ui.draftWeapon.stickers[i] = dec->stickers[i];
+    state->ui.draftWeapon.charm = dec->charm;
+    ApplyDraftToProfile(player, *state);
+    NotifyToast(player, HudToastStyle::Success, "Inspect", "Skin ve tum sticker/charm eklendi.");
+}
+
+void UiController::CmdCopyPlayer(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage || !g_pSource2ModTargeting || args.ArgC() < 2) return;
+
+    std::vector<CPlayerSlot> targets;
+    Source2ModTargetName tName;
+    int n = g_pSource2ModTargeting->ProcessTargetString(args.Arg(1), ctx.GetPlayerSlot(), SOURCE2MOD_TARGET_NO_MULTI | SOURCE2MOD_TARGET_NO_IMMUNITY, targets, &tName);
+    if (n <= 0 || targets.empty())
+    {
+        REPLY_TO_COMMAND(ctx, "[S2M Skins] Hedef oyuncu bulunamadi.");
+        return;
+    }
+
+    auto* targetCtrl = CCSPlayerController::FromSlot(targets[0]);
+    if (!targetCtrl) return;
+
+    auto* srcState = m_storage->GetPlayerState(targetCtrl->GetSteamID());
+    auto* dstState = m_storage->GetPlayerState(player->GetSteamID());
+    if (!srcState || !dstState) return;
+
+    const auto& srcProf = srcState->ActiveProfile();
+    auto& dstProf = dstState->ActiveProfile();
+    dstProf.weaponsT = srcProf.weaponsT;
+    dstProf.weaponsCT = srcProf.weaponsCT;
+    dstProf.extrasT = srcProf.extrasT;
+    dstProf.extrasCT = srcProf.extrasCT;
+    dstState->dirty = true;
+    if (m_applier) m_applier->ApplySpawnCosmetics(player);
+    NotifyToast(player, HudToastStyle::Success, "Kopyalandi", targetCtrl->GetPlayerName());
+}
+
+void UiController::CmdLoadout(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage) return;
+    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    if (!state) return;
+
+    if (args.ArgC() >= 2 && std::string(args.Arg(1)) == "share")
+    {
+        const std::string code = InspectCodec::EncodeShareCode(state->ActiveProfile());
+        REPLY_TO_COMMAND(ctx, "[S2M Skins] Loadout Paylasim Kodu: %s", code.c_str());
+        return;
+    }
+
+    if (args.ArgC() >= 3 && std::string(args.Arg(1)) == "import")
+    {
+        if (auto prof = InspectCodec::DecodeShareCode(args.Arg(2)))
+        {
+            const int64_t keepId = state->ActiveProfile().dbId;
+            const int keepSlot = state->ActiveProfile().slotIndex;
+            state->ActiveProfile() = *prof;
+            state->ActiveProfile().dbId = keepId;
+            state->ActiveProfile().slotIndex = keepSlot;
+            state->dirty = true;
+            if (m_applier) m_applier->ApplySpawnCosmetics(player);
+            NotifyToast(player, HudToastStyle::Success, "Loadout", "Paylasim kodu iceri aktarildi.");
+        }
+        else
+        {
+            NotifyToast(player, HudToastStyle::Danger, "Loadout", "Gecersiz paylasim kodu.");
+        }
+        return;
+    }
+
+    OpenStudio(player, SkinCategory::Weapons);
+}
+
+void UiController::CmdToggleShuffle(const Source2ModCommandContext& ctx, const Source2ModCommandArgs&)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage) return;
+    auto* state = m_storage->GetPlayerState(player->GetSteamID());
+    if (!state) return;
+    state->shuffleEnabled = !state->shuffleEnabled;
+    state->dirty = true;
+    NotifyToast(player, HudToastStyle::Info, "Shuffle", state->shuffleEnabled ? "Acik" : "Kapali");
+}
+
+void UiController::CmdAgents(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage) return;
+    if (args.ArgC() >= 2 && std::string(args.Arg(1)) == "hide")
+    {
+        auto* state = m_storage->GetPlayerState(player->GetSteamID());
+        if (!state) return;
+        state->hideOtherAgents = !state->hideOtherAgents;
+        state->dirty = true;
+        NotifyToast(player, HudToastStyle::Info, "Ajan Gizleme", state->hideOtherAgents ? "Aktif" : "Kapali");
+        return;
+    }
+    OpenStudio(player, SkinCategory::Agents);
+}
+
+void UiController::CmdReloadMe(const Source2ModCommandContext& ctx, const Source2ModCommandArgs&)
+{
+    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    if (!player || !m_storage) return;
+    const uint64_t sid = player->GetSteamID();
+    m_storage->LoadPlayerAsync(sid, player->GetSlot(), m_config ? m_config->Config().studio.defaultUiMode : UiMode::Studio,
+        [this](uint64_t loadedSid) {
+            if (auto* p = CCSPlayerController::FromSteamId(loadedSid))
+            {
+                if (m_applier) m_applier->ApplySpawnCosmetics(p);
+                NotifyToast(p, HudToastStyle::Success, "Yenilendi", "Envanter veritabanindan yuklendi.");
+            }
+        });
+}
+
+void UiController::CmdAdminReload(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
+{
+    if (!m_storage) return;
+    if (args.ArgC() < 2)
+    {
+        REPLY_TO_COMMAND(ctx, "Kullanim: s2m_skins_reload <SteamID64|all>");
+        return;
+    }
+    const std::string arg = args.Arg(1);
+    if (arg == "all")
+    {
+        if (GetGlobalVars())
+        {
+            for (int i = 0; i < GetGlobalVars()->maxClients; ++i)
+            {
+                if (auto* p = CCSPlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
+                {
+                    m_storage->LoadPlayerAsync(p->GetSteamID(), i, UiMode::Studio, [this](uint64_t sid) {
+                        if (auto* pc = CCSPlayerController::FromSteamId(sid); pc && m_applier)
+                            m_applier->ApplySpawnCosmetics(pc);
+                    });
+                }
+            }
+        }
+        REPLY_TO_COMMAND(ctx, "[S2M Skins] Tum oyuncular yeniden yukleniyor.");
+        return;
+    }
+
+    const uint64_t sid = std::strtoull(arg.c_str(), nullptr, 10);
+    if (auto* p = CCSPlayerController::FromSteamId(sid))
+    {
+        m_storage->LoadPlayerAsync(sid, p->GetSlot(), UiMode::Studio, [this](uint64_t loadedSid) {
+            if (auto* pc = CCSPlayerController::FromSteamId(loadedSid); pc && m_applier)
+                m_applier->ApplySpawnCosmetics(pc);
+        });
+        REPLY_TO_COMMAND(ctx, "[S2M Skins] Oyuncu %llu yenileniyor.", static_cast<unsigned long long>(sid));
+    }
+}
+
+void UiController::CmdCatalogStats(const Source2ModCommandContext& ctx, const Source2ModCommandArgs&)
+{
+    if (!m_catalog) return;
+    REPLY_TO_COMMAND(ctx,
+                     "[S2M Skins] Katalog: %zu silah, %zu bicak, %zu eldiven, %zu skin, %zu sticker, %zu charm, %zu ajan, %zu muzik, %zu pin, %zu workshop",
+                     m_catalog->Weapons().size(), m_catalog->Knives().size(), m_catalog->Gloves().size(),
+                     m_catalog->PaintKits().size(), m_catalog->Stickers().size(), m_catalog->Charms().size(),
+                     m_catalog->Agents().size(), m_catalog->MusicKits().size(), m_catalog->Pins().size(),
+                     m_catalog->WorkshopModels().size());
+}
+
+} // namespace s2m_weaponskins

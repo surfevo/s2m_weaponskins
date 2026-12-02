@@ -1,0 +1,267 @@
+#include "../src/core/config_manager.h"
+#include "../src/econ_catalog/econ_catalog.h"
+#include "../src/inspect_codec/inspect_codec.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+using namespace s2m_weaponskins;
+
+namespace
+{
+
+std::string BytesToHex(const std::vector<uint8_t>& bytes)
+{
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (uint8_t b : bytes)
+    {
+        out.push_back(kHex[(b >> 4) & 0x0F]);
+        out.push_back(kHex[b & 0x0F]);
+    }
+    return out;
+}
+
+void AppendVarint(std::vector<uint8_t>& buf, uint64_t val)
+{
+    while (val >= 0x80)
+    {
+        buf.push_back(static_cast<uint8_t>((val & 0x7F) | 0x80));
+        val >>= 7;
+    }
+    buf.push_back(static_cast<uint8_t>(val));
+}
+
+void AppendTag(std::vector<uint8_t>& buf, uint32_t field, uint8_t wire)
+{
+    AppendVarint(buf, (static_cast<uint64_t>(field) << 3) | wire);
+}
+
+void AppendFloat32(std::vector<uint8_t>& buf, float val)
+{
+    uint32_t bits = 0;
+    std::memcpy(&bits, &val, sizeof(float));
+    buf.push_back(static_cast<uint8_t>(bits & 0xFF));
+    buf.push_back(static_cast<uint8_t>((bits >> 8) & 0xFF));
+    buf.push_back(static_cast<uint8_t>((bits >> 16) & 0xFF));
+    buf.push_back(static_cast<uint8_t>((bits >> 24) & 0xFF));
+}
+
+void TestEconCatalogVdfAndLocalization()
+{
+    EconCatalog catalog;
+    catalog.LoadBuiltinDefaults();
+    assert(!catalog.Weapons().empty());
+    assert(!catalog.Knives().empty());
+
+    const std::string locText =
+        "\"lang\"\n"
+        "{\n"
+        "  \"Language\" \"turkish\"\n"
+        "  \"Tokens\"\n"
+        "  {\n"
+        "    \"SFUI_WPNHUD_AK47\" \"AK-47\"\n"
+        "    \"PaintKit_cu_ak47_test_Tag\" \"Kizil Ejder\"\n"
+        "    \"StickerKit_test_holo\" \"Test Holo\"\n"
+        "    \"Keychain_test\" \"Mini AK Charm\"\n"
+        "  }\n"
+        "}\n";
+    assert(catalog.ParseLocalizationText(locText, "turkish"));
+
+    const std::string itemsGame =
+        "\"items_game\"\n"
+        "{\n"
+        "  \"items\"\n"
+        "  {\n"
+        "    \"7\" { \"name\" \"weapon_ak47\" \"item_name\" \"#SFUI_WPNHUD_AK47\" }\n"
+        "    \"507\" { \"name\" \"weapon_knife_karambit\" \"prefab\" \"melee_unusual\" \"item_name\" \"Karambit\" }\n"
+        "  }\n"
+        "  \"paint_kits_rarity\"\n"
+        "  {\n"
+        "    \"cu_ak47_test\" \"ancient\"\n"
+        "  }\n"
+        "  \"paint_kits\"\n"
+        "  {\n"
+        "    \"9999\" { \"name\" \"cu_ak47_test\" \"description_tag\" \"#PaintKit_cu_ak47_test_Tag\" \"wear_remap_min\" \"0.02\" \"wear_remap_max\" \"0.85\" }\n"
+        "  }\n"
+        "  \"sticker_kits\"\n"
+        "  {\n"
+        "    \"777\" { \"name\" \"test_holo\" \"item_name\" \"#StickerKit_test_holo\" \"item_rarity\" \"immortal\" }\n"
+        "  }\n"
+        "  \"keychain_definitions\"\n"
+        "  {\n"
+        "    \"88\" { \"name\" \"kc_test\" \"loc_name\" \"#Keychain_test\" \"item_rarity\" \"legendary\" }\n"
+        "  }\n"
+        "  \"alternate_icons2\"\n"
+        "  {\n"
+        "    \"weapon_icons\"\n"
+        "    {\n"
+        "      \"0\" { \"icon_path\" \"econ/default_generated/weapon_ak47_cu_ak47_test_light\" }\n"
+        "    }\n"
+        "  }\n"
+        "}\n";
+
+    assert(catalog.ParseItemsGameText(itemsGame));
+
+    const auto* ak = catalog.FindWeaponByDefIndex(7);
+    assert(ak != nullptr && ak->displayName == "AK-47");
+
+    const auto* pk = catalog.FindPaintKit(9999);
+    assert(pk != nullptr);
+    assert(pk->displayName == "Kizil Ejder");
+    assert(pk->rarity == EconRarity::Ancient);
+    assert(!pk->compatibleWeapons.empty() && pk->compatibleWeapons[0] == 7);
+
+    const auto* st = catalog.FindSticker(777);
+    assert(st != nullptr && st->displayName == "Test Holo");
+
+    const auto* ch = catalog.FindCharm(88);
+    assert(ch != nullptr && ch->displayName == "Mini AK Charm");
+
+    std::printf("[PASS] TestEconCatalogVdfAndLocalization\n");
+}
+
+void TestInspectProtobufDecoder()
+{
+    // Build a real CEconItemPreviewDataBlock protobuf payload
+    std::vector<uint8_t> pb;
+    AppendTag(pb, 4, 0); AppendVarint(pb, 7);    // defindex = 7 (AK-47)
+    AppendTag(pb, 5, 0); AppendVarint(pb, 44);   // paintindex = 44 (Case Hardened)
+    AppendTag(pb, 8, 5); AppendFloat32(pb, 0.0425f); // paintwear
+    AppendTag(pb, 9, 0); AppendVarint(pb, 661);  // paintseed = 661
+    AppendTag(pb, 11, 0); AppendVarint(pb, 142); // StatTrak = 142
+    AppendTag(pb, 12, 2); AppendVarint(pb, 7);   // customname "ONE TAP"
+    const char name[] = "ONE TAP";
+    pb.insert(pb.end(), name, name + 7);
+
+    // Sticker slot 1 with offset X/Y & rotation
+    std::vector<uint8_t> stickerMsg;
+    AppendTag(stickerMsg, 1, 0); AppendVarint(stickerMsg, 1);
+    AppendTag(stickerMsg, 2, 0); AppendVarint(stickerMsg, 76); // Titan Holo
+    AppendTag(stickerMsg, 3, 5); AppendFloat32(stickerMsg, 0.12f);
+    AppendTag(stickerMsg, 4, 5); AppendFloat32(stickerMsg, 1.15f);
+    AppendTag(stickerMsg, 5, 5); AppendFloat32(stickerMsg, 15.0f);
+    AppendTag(stickerMsg, 8, 5); AppendFloat32(stickerMsg, -0.25f);
+    AppendTag(stickerMsg, 9, 5); AppendFloat32(stickerMsg, 0.10f);
+    AppendTag(pb, 13, 2); AppendVarint(pb, stickerMsg.size());
+    pb.insert(pb.end(), stickerMsg.begin(), stickerMsg.end());
+
+    // Keychain / Charm
+    std::vector<uint8_t> charmMsg;
+    AppendTag(charmMsg, 2, 0); AppendVarint(charmMsg, 3);
+    AppendTag(charmMsg, 7, 0); AppendVarint(charmMsg, 42019);
+    AppendTag(charmMsg, 8, 5); AppendFloat32(charmMsg, 0.2f);
+    AppendTag(charmMsg, 9, 5); AppendFloat32(charmMsg, -0.1f);
+    AppendTag(charmMsg, 10, 5); AppendFloat32(charmMsg, 0.3f);
+    AppendTag(pb, 20, 2); AppendVarint(pb, charmMsg.size());
+    pb.insert(pb.end(), charmMsg.begin(), charmMsg.end());
+
+    // Wrap with XOR mask key 0x5A + 4-byte trailing CRC32 placeholder
+    std::vector<uint8_t> masked;
+    masked.push_back(0x5A);
+    for (uint8_t b : pb) masked.push_back(b ^ 0x5A);
+    for (int i = 0; i < 4; ++i) masked.push_back(0xAA);
+
+    const std::string url = "steam://rungame/730/76561202255233023/+csgo_econ_action_preview%20" + BytesToHex(masked);
+    const auto decoded = InspectCodec::DecodeInspectLink(url);
+    assert(decoded.has_value());
+    assert(decoded->defIndex == 7);
+    assert(decoded->paintKit == 44);
+    assert(std::fabs(decoded->wear - 0.0425f) < 0.0001f);
+    assert(decoded->seed == 661);
+    assert(decoded->hasStatTrak && decoded->statTrakKills == 142);
+    assert(decoded->customName == "ONE TAP");
+    assert(decoded->stickers[1].id == 76);
+    assert(std::fabs(decoded->stickers[1].rotation - 15.0f) < 0.01f);
+    assert(std::fabs(decoded->stickers[1].offsetX - (-0.25f)) < 0.01f);
+    assert(decoded->charm.id == 3 && decoded->charm.seed == 42019);
+    assert(std::fabs(decoded->charm.offsetZ - 0.3f) < 0.01f);
+
+    std::printf("[PASS] TestInspectProtobufDecoder\n");
+}
+
+void TestShareCodeRoundTrip()
+{
+    LoadoutProfile prof;
+    prof.extrasT.knifeDef = 507;
+    prof.extrasT.knifePaint = 415;
+    prof.extrasT.knifeSeed = 321;
+    prof.extrasT.knifeWear = 0.0210f;
+    prof.extrasT.gloveDef = 5030;
+    prof.extrasT.glovePaint = 10037;
+    prof.extrasT.gloveWear = 0.1450f;
+    prof.extrasT.musicKit = 42;
+    prof.extrasT.pinId = 896;
+    prof.extrasT.graffitiId = 1654;
+
+    WeaponSkinConfig ak;
+    ak.defIndex = 7;
+    ak.paintKit = 44;
+    ak.seed = 661;
+    ak.wear = 0.0420f;
+    prof.weaponsT[7] = ak;
+
+    const std::string code = InspectCodec::EncodeShareCode(prof);
+    assert(code.rfind("S2M-", 0) == 0);
+
+    const auto decoded = InspectCodec::DecodeShareCode(code);
+    assert(decoded.has_value());
+    assert(decoded->extrasT.knifeDef == 507);
+    assert(decoded->extrasT.knifePaint == 415);
+    assert(decoded->extrasT.knifeSeed == 321);
+    assert(std::fabs(decoded->extrasT.knifeWear - 0.0210f) < 0.001f);
+    assert(decoded->extrasT.gloveDef == 5030);
+    assert(decoded->extrasT.musicKit == 42);
+    assert(decoded->weaponsT.at(7).paintKit == 44);
+    assert(decoded->weaponsT.at(7).seed == 661);
+
+    // Corrupt code must fail CRC16 check
+    std::string badCode = code;
+    badCode.back() = (badCode.back() == 'A') ? 'B' : 'A';
+    assert(!InspectCodec::DecodeShareCode(badCode).has_value());
+
+    std::printf("[PASS] TestShareCodeRoundTrip\n");
+}
+
+void TestMapRulesWildcardMatching()
+{
+    ConfigManager cfg;
+    MapRule jbRule;
+    jbRule.pattern = "jb_*";
+    jbRule.disabledCategories = { SkinCategory::Agents };
+    jbRule.allowCustomModels = false;
+
+    MapRule exactRule;
+    exactRule.pattern = "de_mirage";
+    exactRule.disabledCategories = { SkinCategory::Graffiti };
+    exactRule.allowCustomModels = true;
+
+    cfg.SetRulesForTest({ jbRule, exactRule });
+
+    assert(!cfg.IsCategoryAllowedOnMap("jb_oasis_v3", SkinCategory::Agents));
+    assert(!cfg.IsCategoryAllowedOnMap("jb_oasis_v3", SkinCategory::WorkshopModels));
+    assert(cfg.IsCategoryAllowedOnMap("jb_oasis_v3", SkinCategory::Knives));
+
+    assert(cfg.IsCategoryAllowedOnMap("de_mirage", SkinCategory::Agents));
+    assert(!cfg.IsCategoryAllowedOnMap("de_mirage", SkinCategory::Graffiti));
+    assert(cfg.IsCategoryAllowedOnMap("de_dust2", SkinCategory::Graffiti));
+
+    std::printf("[PASS] TestMapRulesWildcardMatching\n");
+}
+
+} // namespace
+
+int main()
+{
+    TestEconCatalogVdfAndLocalization();
+    TestInspectProtobufDecoder();
+    TestShareCodeRoundTrip();
+    TestMapRulesWildcardMatching();
+    std::printf("All s2m_weaponskins core unit tests passed.\n");
+    return 0;
+}

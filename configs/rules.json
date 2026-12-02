@@ -1,0 +1,14 @@
+{
+  "rules": [
+    {
+      "map": "jb_*",
+      "disabled_categories": ["agents"],
+      "allow_custom_models": true
+    },
+    {
+      "map": "surf_*",
+      "disabled_categories": [],
+      "allow_custom_models": true
+    }
+  ]
+}
