@@ -15,10 +15,13 @@
 #include <source2mod/sdk/schema/classes/CCSPlayerController.h>
 #include <tier0/utlbuffer.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 
@@ -46,6 +49,7 @@ public:
 private:
     HookReturn<void> OnClientDisconnect(ClientDisconnectContext& ctx, bool post);
     void RegisterPrecacheSystem();
+    bool IsModelAvailable(std::string_view rawPath) const;
 
     ConfigManager m_config;
     EconCatalog m_catalog;
@@ -55,6 +59,8 @@ private:
     UiController m_ui;
     PublicApiImpl m_publicApi;
 
+    IFileSystem* m_vpkFs = nullptr;
+    std::unordered_set<std::string> m_precachedModels;
     Source2ModGameSystemId m_gameSystemId = 0;
     Source2ModHookId m_hDisconnect = 0;
     Timer* m_autoSaveTimer = nullptr;
@@ -79,6 +85,7 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
                               : "";
 
     IFileSystem* vpkFs = api->GetFileSystem();
+    m_vpkFs = vpkFs;
     const fs::path baseDir = gameDir ? fs::path(gameDir) : fs::path();
     auto vpkAndDiskReader = [vpkFs, baseDir](std::string_view relPath, std::string& outBytes) -> bool {
         std::string rel(relPath);
@@ -122,17 +129,31 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
         SOURCE2MOD_LOG("UYARI: VPK/diskten items_game.txt okunamadi, dahili varsayilan katalog kullaniliyor.\n");
     }
 
+    if (m_vpkFs)
+    {
+        m_catalog.ResolveModelPathsWithFs([this](std::string_view rel) {
+            std::string s(rel);
+            return m_vpkFs->FileExists(s.c_str(), "GAME");
+        });
+    }
+
+    auto modelCheck = [this](std::string_view p) { return IsModelAvailable(p); };
+
     m_storage.Initialize(m_config.Config().storage);
-    m_applier.Initialize(&m_config, &m_catalog, &m_storage, [this](const CEntityInstance* ent) {
-        return m_studio.IsPreviewEntity(ent);
-    });
+    m_applier.Initialize(
+        &m_config,
+        &m_catalog,
+        &m_storage,
+        [this](const CEntityInstance* ent) { return m_studio.IsPreviewEntity(ent); },
+        modelCheck);
     m_studio.Initialize(
         &m_config,
         &m_catalog,
         &m_applier,
         &m_storage,
         [this](CCSPlayerController* p) { m_ui.CloseStudio(p); },
-        [this](CCSPlayerController* p) { m_ui.OnOrbitModeExited(p); });
+        [this](CCSPlayerController* p) { m_ui.OnOrbitModeExited(p); },
+        modelCheck);
     m_ui.Initialize(&m_config, &m_catalog, &m_storage, &m_applier, &m_studio);
     m_publicApi.Initialize(&m_storage, &m_applier, &m_ui);
 
@@ -211,6 +232,30 @@ bool S2MWeaponSkinsPlugin::Unload(char* error, size_t maxlen)
     m_studio.Shutdown();
     m_applier.Shutdown();
     m_storage.Shutdown();
+    m_precachedModels.clear();
+    m_vpkFs = nullptr;
+    return true;
+}
+
+bool S2MWeaponSkinsPlugin::IsModelAvailable(std::string_view rawPath) const
+{
+    if (rawPath.empty())
+        return false;
+
+    std::string norm(rawPath);
+    std::replace(norm.begin(), norm.end(), '\\', '/');
+    std::transform(norm.begin(), norm.end(), norm.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    if (norm.size() > 7 && norm.compare(norm.size() - 7, 7, ".vmdl_c") == 0)
+        norm.resize(norm.size() - 2);
+
+    if (!m_precachedModels.empty())
+        return m_precachedModels.count(norm) > 0;
+
+    if (m_vpkFs)
+        return m_vpkFs->FileExists((norm + "_c").c_str(), "GAME") || m_vpkFs->FileExists(norm.c_str(), "GAME");
+
     return true;
 }
 
@@ -227,8 +272,25 @@ void S2MWeaponSkinsPlugin::RegisterPrecacheSystem()
         m_gameSystemId,
         [this](const EventBuildGameSessionManifest_t* msg) {
             if (!msg || !msg->m_pResourceManifest) return;
+            m_precachedModels.clear();
+            size_t skipped = 0;
             for (const auto& path : m_catalog.GetAllPrecacheModelPaths())
-                msg->m_pResourceManifest->AddResource(path.c_str());
+            {
+                const bool exists = !m_vpkFs ||
+                                    m_vpkFs->FileExists((path + "_c").c_str(), "GAME") ||
+                                    m_vpkFs->FileExists(path.c_str(), "GAME");
+                if (exists)
+                {
+                    msg->m_pResourceManifest->AddResource(path.c_str());
+                    m_precachedModels.insert(path);
+                }
+                else
+                {
+                    ++skipped;
+                }
+            }
+            if (skipped > 0)
+                SOURCE2MOD_LOG("Precache: %zu model yuklenmedi (VPK/diskte bulunamadi).\n", skipped);
         });
     g_pSource2ModGameSystems->Register(m_gameSystemId);
 }

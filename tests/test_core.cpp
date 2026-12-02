@@ -332,6 +332,44 @@ void TestAgentNormalizationAndLegacyWeaponMatch()
     assert(catalog.Stickers().size() == 1 && catalog.Stickers()[0].imageKey == "stickers/emskatowice2014/titan_holo");
     assert(catalog.Patches().size() == 1 && catalog.Patches()[0].imageKey == "patches/patch_test");
     assert(catalog.Graffiti().size() == 1 && catalog.Graffiti()[0].imageKey == "stickers/spray_test");
+
+    assert(EconCatalog::NormalizeAgentModelPath("agents/models/ctm_swat/ctm_swat_variantk.vmdl") ==
+           "agents/models/ctm_swat/ctm_swat_variantk.vmdl");
+    assert(EconCatalog::NormalizeAgentModelPath("characters/models/agents/models/ctm_swat/ctm_swat_variantk.vmdl_c") ==
+           "agents/models/ctm_swat/ctm_swat_variantk.vmdl");
+    assert(EconCatalog::NormalizeAgentModelPath("characters\\models\\tm_professional\\tm_professional_varf") ==
+           "characters/models/tm_professional/tm_professional_varf.vmdl");
+
+    EconCatalog agentCatalog;
+    const std::string modernAgentItems =
+        "\"items_game\"\n"
+        "{\n"
+        "  \"items\"\n"
+        "  {\n"
+        "    \"7\" { \"name\" \"weapon_ak47\" \"item_name\" \"AK-47\" }\n"
+        "    \"4756\"\n"
+        "    {\n"
+        "      \"name\" \"customplayer_ctm_swat_variantk\"\n"
+        "      \"prefab\" \"customplayertradable\"\n"
+        "      \"item_name\" \"Farlow\"\n"
+        "      \"model_player\" \"agents/models/ctm_swat/ctm_swat_variantk.vmdl\"\n"
+        "    }\n"
+        "  }\n"
+        "}\n";
+    assert(agentCatalog.ParseItemsGameText(modernAgentItems));
+    assert(agentCatalog.Agents().size() == 1);
+    assert(agentCatalog.Agents()[0].modelPath == "agents/models/ctm_swat/ctm_swat_variantk.vmdl");
+
+    agentCatalog.ResolveModelPathsWithFs([](std::string_view path) {
+        return path == "characters/models/ctm_swat/ctm_swat_variantk.vmdl_c";
+    });
+    assert(agentCatalog.Agents()[0].modelPath == "characters/models/ctm_swat/ctm_swat_variantk.vmdl");
+
+    agentCatalog.ResolveModelPathsWithFs([](std::string_view path) {
+        return path == "agents/models/ctm_swat/ctm_swat_variantk.vmdl_c";
+    });
+    assert(agentCatalog.Agents()[0].modelPath == "agents/models/ctm_swat/ctm_swat_variantk.vmdl");
+
     std::printf("[PASS] TestAgentNormalizationAndLegacyWeaponMatch\n");
 }
 

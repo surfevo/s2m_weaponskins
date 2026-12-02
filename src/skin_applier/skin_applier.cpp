@@ -84,12 +84,17 @@ std::string CurrentMapName()
 
 } // namespace
 
-void SkinApplier::Initialize(ConfigManager* config, EconCatalog* catalog, StorageManager* storage, PreviewCheckFn isPreviewEntity)
+void SkinApplier::Initialize(ConfigManager* config,
+                             EconCatalog* catalog,
+                             StorageManager* storage,
+                             PreviewCheckFn isPreviewEntity,
+                             ModelAvailableFn isModelAvailable)
 {
     m_config = config;
     m_catalog = catalog;
     m_storage = storage;
     m_isPreviewEntity = std::move(isPreviewEntity);
+    m_isModelAvailable = std::move(isModelAvailable);
 
     if (g_pSource2ModEntities && !m_listenerAdded)
     {
@@ -351,7 +356,8 @@ bool SkinApplier::ApplyWeaponSkin(CCSPlayerController* player, CBasePlayerWeapon
         if (const auto* model = m_catalog->FindWorkshopModel(cfg.customModelId))
         {
             if (m_config->IsCategoryAllowedOnMap(CurrentMapName(), SkinCategory::WorkshopModels) &&
-                m_config->HasCustomModelPermission(player, *model))
+                m_config->HasCustomModelPermission(player, *model) &&
+                (!m_isModelAvailable || m_isModelAvailable(model->modelPath)))
             {
                 weapon->SetModel(model->modelPath.c_str());
             }
@@ -682,6 +688,7 @@ std::string SkinApplier::FindRefreshAgentModel(std::string_view currentModel, st
         if (a.modelPath.empty()) continue;
         if (EqualsIgnoreCase(a.modelPath, currentModel)) continue;
         if (EqualsIgnoreCase(a.modelPath, targetModel)) continue;
+        if (m_isModelAvailable && !m_isModelAvailable(a.modelPath)) continue;
         return a.modelPath;
     }
     return {};
@@ -742,11 +749,24 @@ void SkinApplier::ApplyAgentAndPatches(CCSPlayerController* player)
         }
         else if (ex.agentModel[0] != '\0')
         {
-            targetModel = ex.agentModel;
+            targetModel = EconCatalog::NormalizeAgentModelPath(ex.agentModel);
         }
         else if (auto itDef = m_defaultAgentModels.find(steamId); itDef != m_defaultAgentModels.end())
         {
             targetModel = itDef->second[teamIdx];
+        }
+
+        if (!targetModel.empty() && m_isModelAvailable && !m_isModelAvailable(targetModel))
+        {
+            std::string alt;
+            if (targetModel.rfind("agents/models/", 0) == 0)
+                alt = "characters/models/" + targetModel.substr(14);
+            else if (targetModel.rfind("characters/models/", 0) == 0)
+                alt = "agents/models/" + targetModel.substr(18);
+            if (!alt.empty() && m_isModelAvailable(alt))
+                targetModel = std::move(alt);
+            else
+                targetModel.clear();
         }
 
         if (!targetModel.empty() && !EqualsIgnoreCase(currentModel, targetModel))
@@ -766,7 +786,8 @@ void SkinApplier::ApplyAgentAndPatches(CCSPlayerController* player)
                     auto* p = hPawn.Get();
                     auto* pc = hCtrl.Get();
                     if (!p || !p->IsAlive() || !pc) return;
-                    p->SetModel(targetModel.c_str());
+                    if (!m_isModelAvailable || m_isModelAvailable(targetModel))
+                        p->SetModel(targetModel.c_str());
                     if (auto* st = m_storage ? m_storage->GetPlayerState(steamId) : nullptr)
                     {
                         const int t = NormalizeCsTeam(pc->GetTeam());
@@ -781,7 +802,8 @@ void SkinApplier::ApplyAgentAndPatches(CCSPlayerController* player)
                 });
                 return;
             }
-            pawn->SetModel(targetModel.c_str());
+            if (!m_isModelAvailable || m_isModelAvailable(targetModel))
+                pawn->SetModel(targetModel.c_str());
         }
     }
 

@@ -1,13 +1,3 @@
 {
-  "models": [
-    {
-      "id": "workshop_katana_v2",
-      "name": "Cyber Katana v2",
-      "category": "knives",
-      "def_index": 507,
-      "team": "both",
-      "model": "models/custom/cyber_katana_v2.vmdl",
-      "permission": ""
-    }
-  ]
+  "models": []
 }

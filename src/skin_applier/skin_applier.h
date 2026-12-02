@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -29,8 +30,13 @@ class SkinApplier final : public IEntityListener
 {
 public:
     using PreviewCheckFn = std::function<bool(const CEntityInstance*)>;
+    using ModelAvailableFn = std::function<bool(std::string_view)>;
 
-    void Initialize(ConfigManager* config, EconCatalog* catalog, StorageManager* storage, PreviewCheckFn isPreviewEntity = {});
+    void Initialize(ConfigManager* config,
+                    EconCatalog* catalog,
+                    StorageManager* storage,
+                    PreviewCheckFn isPreviewEntity = {},
+                    ModelAvailableFn isModelAvailable = {});
     void Shutdown();
 
     /// Applies attributes, fallback fields, stickers, charm, StatTrak, NameTag, and legacy bodygroup to any CEconEntity.
@@ -84,6 +90,7 @@ private:
     EconCatalog* m_catalog = nullptr;
     StorageManager* m_storage = nullptr;
     PreviewCheckFn m_isPreviewEntity;
+    ModelAvailableFn m_isModelAvailable;
     bool m_listenerAdded = false;
     Source2ModEventHookId m_hPlayerSpawn = 0;
     Source2ModEventHookId m_hRoundStart = 0;

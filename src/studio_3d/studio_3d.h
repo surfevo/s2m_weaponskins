@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <string_view>
 #include <unordered_set>
 
 class CBaseEntity;
@@ -33,13 +34,15 @@ class Studio3D
 public:
     using DamageCloseCallback = std::function<void(CCSPlayerController*)>;
     using OrbitExitCallback = std::function<void(CCSPlayerController*)>;
+    using ModelAvailableFn = std::function<bool(std::string_view)>;
 
     void Initialize(ConfigManager* config,
                     EconCatalog* catalog,
                     SkinApplier* applier,
                     StorageManager* storage,
                     DamageCloseCallback onDamageClose,
-                    OrbitExitCallback onOrbitExit = {});
+                    OrbitExitCallback onOrbitExit = {},
+                    ModelAvailableFn isModelAvailable = {});
     void Shutdown();
     void OnLevelShutdown();
     void OnClientDisconnect(CPlayerSlot slot);
@@ -106,6 +109,8 @@ private:
     StorageManager* m_storage = nullptr;
     DamageCloseCallback m_onDamageClose;
     OrbitExitCallback m_onOrbitExit;
+    ModelAvailableFn m_isModelAvailable;
+    bool m_spawningPreview = false;
 
     std::array<ActivePreview, 64> m_previews{};
     std::unordered_set<int> m_previewEntIndices;

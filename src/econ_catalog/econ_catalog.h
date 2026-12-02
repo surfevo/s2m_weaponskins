@@ -154,6 +154,9 @@ public:
     static std::string DecodeFileBytesToUtf8(const std::string& rawBytes);
     static std::string ComputeEconCssClass(std::string_view econKey);
     static std::string NormalizeEconImageKey(std::string_view rawKey);
+    static std::string NormalizeAgentModelPath(std::string_view raw);
+
+    void ResolveModelPathsWithFs(const std::function<bool(std::string_view)>& fileExists);
 
 private:
     void RebuildLookups();

@@ -73,41 +73,6 @@ bool IsIgnoredUtilityWeapon(std::string_view lowerName)
     return kIgnored.count(lowerName) > 0;
 }
 
-std::string NormalizeAgentModelPath(std::string_view raw)
-{
-    if (raw.empty())
-        return {};
-    std::string p = ToLower(NormalizeSlashes(raw));
-    if (p.find("characters/models/") == std::string::npos)
-    {
-        if (p.rfind("tm_", 0) == 0 || p.rfind("ctm_", 0) == 0)
-        {
-            const auto slash = p.find('/');
-            const std::string dir = (slash != std::string::npos) ? p.substr(0, slash) : p;
-            p = "characters/models/" + p;
-            (void)dir;
-        }
-        else if (p.find("/tm_") != std::string::npos || p.find("/ctm_") != std::string::npos)
-        {
-            p = "characters/models/" + p;
-        }
-        else
-        {
-            return {};
-        }
-    }
-    else
-    {
-        const auto pos = p.find("characters/models/");
-        if (pos > 0)
-            p = p.substr(pos);
-    }
-
-    if (p.size() < 5 || p.compare(p.size() - 5, 5, ".vmdl") != 0)
-        p += ".vmdl";
-    return p;
-}
-
 // Self-contained FIPS 180-4 SHA-256 for econ-<12hex> CSS class generation.
 std::array<uint8_t, 32> Sha256Bytes(std::string_view input)
 {
@@ -364,6 +329,42 @@ std::string EconCatalog::NormalizeEconImageKey(std::string_view rawKey)
         }
     }
     return k;
+}
+
+std::string EconCatalog::NormalizeAgentModelPath(std::string_view raw)
+{
+    if (raw.empty())
+        return {};
+    std::string p = ToLower(NormalizeSlashes(raw));
+
+    if (p.size() > 7 && p.compare(p.size() - 7, 7, ".vmdl_c") == 0)
+        p.resize(p.size() - 2);
+
+    if (const auto pos = p.find("agents/models/"); pos != std::string::npos)
+    {
+        p = p.substr(pos);
+    }
+    else if (const auto pos2 = p.find("characters/models/"); pos2 != std::string::npos)
+    {
+        p = p.substr(pos2);
+    }
+    else if (p.rfind("models/", 0) == 0)
+    {
+        // keep custom/models/... paths as-is
+    }
+    else if (p.rfind("tm_", 0) == 0 || p.rfind("ctm_", 0) == 0 ||
+             p.find("/tm_") != std::string::npos || p.find("/ctm_") != std::string::npos)
+    {
+        p = "characters/models/" + p;
+    }
+    else
+    {
+        return {};
+    }
+
+    if (p.size() < 5 || p.compare(p.size() - 5, 5, ".vmdl") != 0)
+        p += ".vmdl";
+    return p;
 }
 
 std::string EconCatalog::ComputeEconCssClass(std::string_view econKey)
@@ -1024,7 +1025,11 @@ bool EconCatalog::ParseItemsGameText(std::string_view text)
                         vNorm.find(".vcd") == std::string::npos &&
                         vNorm.find(".png") == std::string::npos &&
                         vNorm.find(".vtex") == std::string::npos &&
-                        (vNorm.find("/tm_") != std::string::npos ||
+                        vNorm.find(".vsnd") == std::string::npos &&
+                        vNorm.find("econ/") == std::string::npos &&
+                        vNorm.find("panorama/") == std::string::npos &&
+                        (vNorm.find("agents/models/") != std::string::npos ||
+                         vNorm.find("/tm_") != std::string::npos ||
                          vNorm.find("/ctm_") != std::string::npos ||
                          vNorm.rfind("tm_", 0) == 0 ||
                          vNorm.rfind("ctm_", 0) == 0 ||
@@ -1251,6 +1256,33 @@ bool EconCatalog::LoadFromDisk(std::string_view gameDir,
 void EconCatalog::SetWorkshopModels(std::vector<CustomWorkshopModel> models)
 {
     m_workshopModels = std::move(models);
+    RebuildLookups();
+}
+
+void EconCatalog::ResolveModelPathsWithFs(const std::function<bool(std::string_view)>& fileExists)
+{
+    if (!fileExists)
+        return;
+
+    auto existsModel = [&](const std::string& path) {
+        return fileExists(path + "_c") || fileExists(path);
+    };
+
+    for (auto& a : m_agents)
+    {
+        if (a.modelPath.empty() || existsModel(a.modelPath))
+            continue;
+
+        std::string alt;
+        if (a.modelPath.rfind("agents/models/", 0) == 0)
+            alt = "characters/models/" + a.modelPath.substr(14);
+        else if (a.modelPath.rfind("characters/models/", 0) == 0)
+            alt = "agents/models/" + a.modelPath.substr(18);
+
+        if (!alt.empty() && existsModel(alt))
+            a.modelPath = std::move(alt);
+    }
+
     RebuildLookups();
 }
 

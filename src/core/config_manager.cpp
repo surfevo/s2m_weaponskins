@@ -87,6 +87,8 @@ void ConfigManager::LoadMainConfig(const std::string& dir)
             m_config.storage.host = st->GetString("host", m_config.storage.host.c_str());
             m_config.storage.user = st->GetString("user", m_config.storage.user.c_str());
             m_config.storage.password = st->GetString("password", "");
+            if (m_config.storage.password.empty())
+                m_config.storage.password = st->GetString("pass", "");
             m_config.storage.database = st->GetString("database", m_config.storage.database.c_str());
             m_config.storage.port = st->GetInt("port", m_config.storage.port);
             m_config.storage.timeout = st->GetInt("timeout", m_config.storage.timeout);

@@ -1,7 +1,9 @@
 #include "studio_3d.h"
 
 #include <const.h>
+#include <entity2/entitykeyvalues.h>
 #include <in_buttons.h>
+#include <source2mod/ISource2ModEntities.h>
 #include <source2mod/ISource2ModPlugin.h>
 #include <source2mod/ISource2ModScheduler.h>
 #include <source2mod/ISource2ModTransmit.h>
@@ -71,7 +73,8 @@ void Studio3D::Initialize(ConfigManager* config,
                           SkinApplier* applier,
                           StorageManager* storage,
                           DamageCloseCallback onDamageClose,
-                          OrbitExitCallback onOrbitExit)
+                          OrbitExitCallback onOrbitExit,
+                          ModelAvailableFn isModelAvailable)
 {
     m_config = config;
     m_catalog = catalog;
@@ -79,6 +82,7 @@ void Studio3D::Initialize(ConfigManager* config,
     m_storage = storage;
     m_onDamageClose = std::move(onDamageClose);
     m_onOrbitExit = std::move(onOrbitExit);
+    m_isModelAvailable = std::move(isModelAvailable);
 
     if (g_pSource2ModHooks)
     {
@@ -137,6 +141,8 @@ void Studio3D::OnClientDisconnect(CPlayerSlot slot)
 
 bool Studio3D::IsPreviewEntity(const CEntityInstance* ent) const
 {
+    if (m_spawningPreview)
+        return true;
     if (!ent || !ent->m_pEntity)
         return false;
     return m_previewEntIndices.count(ent->GetEntityIndex().Get()) > 0;
@@ -245,7 +251,7 @@ WeaponSkinConfig Studio3D::BuildActiveShowcaseConfig(const PlayerSkinState& stat
 
 void Studio3D::EnsureCameraEntity(CCSPlayerController* player, int idx)
 {
-    if (!player || !g_pSource2ModTransmit) return;
+    if (!player || !g_pSource2ModEntities || !g_pSource2ModTransmit) return;
     CCSPlayerPawn* pawn = player->GetPlayerPawn();
     if (!pawn || !pawn->IsAlive()) return;
     auto* camSvc = pawn->m_pCameraServices();
@@ -255,7 +261,11 @@ void Studio3D::EnsureCameraEntity(CCSPlayerController* player, int idx)
     CBaseEntity* camEnt = pv.cameraEntity.Get();
     if (!camEnt)
     {
-        camEnt = CBaseEntity::New<CBaseEntity>("info_target", true, &pv.anchorEye, &pv.anchorView);
+        CEntityKeyValues* kv = g_pSource2ModEntities->CreateEntityKeyValues("info_target", &pv.anchorEye, &pv.anchorView);
+        if (!kv) return;
+        m_spawningPreview = true;
+        camEnt = g_pSource2ModEntities->SpawnEntityByClassname("info_target", kv);
+        m_spawningPreview = false;
         if (!camEnt) return;
         pv.cameraEntity = camEnt->GetHandle();
         pv.cameraEntIndex = camEnt->GetEntityIndex().Get();
@@ -302,24 +312,33 @@ void Studio3D::RespawnShowcaseWeapon(CCSPlayerController* player, int idx, const
     const Vector pos = pv.anchorEye + fwd * pv.distance;
     const QAngle ang(0.0f, pv.anchorView.y + 90.0f + pv.yaw, 0.0f);
 
-    CEconEntity* ent = CBaseEntity::New<CEconEntity>(designerName.c_str(), false, &pos, &ang);
-    if (!ent)
+    CEntityKeyValues* kv = g_pSource2ModEntities->CreateEntityKeyValues(designerName.c_str(), &pos, &ang);
+    if (!kv)
+        return;
+    char targetName[48];
+    std::snprintf(targetName, sizeof(targetName), "s2m_ws_preview_%d", idx);
+    kv->SetString("targetname", targetName);
+
+    m_spawningPreview = true;
+    CBaseEntity* spawned = g_pSource2ModEntities->SpawnEntityByClassname(designerName.c_str(), kv);
+    m_spawningPreview = false;
+    if (!spawned || !spawned->m_pEntity)
         return;
 
+    auto* ent = reinterpret_cast<CEconEntity*>(spawned);
     pv.weaponEntity = ent->GetHandle();
     pv.weaponEntIndex = ent->GetEntityIndex().Get();
     m_previewEntIndices.insert(pv.weaponEntIndex);
 
-    ent->DispatchSpawn();
-
     if (isKnife && defIndex >= 500)
         ent->AcceptInput("ChangeSubclass", nullptr, nullptr, std::to_string(defIndex).c_str());
 
-    ent->m_MoveType = MOVETYPE_NONE;
+    ent->SetMoveType(MOVETYPE_NONE);
     if (auto* col = ent->m_pCollision())
     {
         col->m_nSolidType = SOLID_NONE;
         col->m_usSolidFlags = FSOLID_NOT_SOLID;
+        ent->CollisionRulesChanged();
     }
     ent->AcceptInput("DisableMotion");
 
@@ -340,8 +359,11 @@ void Studio3D::RespawnShowcaseWeapon(CCSPlayerController* player, int idx, const
     {
         if (const auto* cm = m_catalog->FindWorkshopModel(cfg.customModelId))
         {
-            if (m_config->HasCustomModelPermission(player, *cm))
+            if (m_config->HasCustomModelPermission(player, *cm) &&
+                (!m_isModelAvailable || m_isModelAvailable(cm->modelPath)))
+            {
                 ent->SetModel(cm->modelPath.c_str());
+            }
         }
     }
 
