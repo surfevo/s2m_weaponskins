@@ -211,6 +211,36 @@ const char* TrackPrefixForIdx(int trackIdx)
     }
 }
 
+// Catalog entries carry a cheap "deferred" icon spec; the SHA-256 econ class is
+// computed only for the 5/15 cards actually rendered on the current page.
+std::string DeferWeaponIcon(uint16_t defIndex, int32_t paintKit)
+{
+    return "@w:" + std::to_string(defIndex) + ":" + std::to_string(paintKit);
+}
+
+std::string DeferImageIcon(const std::string& imageKey)
+{
+    return imageKey.empty() ? std::string() : "@k:" + imageKey;
+}
+
+std::string ResolveIconClass(const EconCatalog* catalog, const std::string& spec)
+{
+    if (spec.size() < 3 || spec[0] != '@')
+        return spec;
+    if (spec.compare(0, 3, "@k:") == 0)
+        return EconCatalog::ComputeEconCssClass(std::string_view(spec).substr(3));
+    if (spec.compare(0, 3, "@w:") == 0 && catalog)
+    {
+        char* end = nullptr;
+        const unsigned long def = std::strtoul(spec.c_str() + 3, &end, 10);
+        const long paint = (end && *end == ':') ? std::strtol(end + 1, nullptr, 10) : 0;
+        return catalog->GetWeaponSkinIconClass(static_cast<uint16_t>(def), static_cast<int32_t>(paint));
+    }
+    return {};
+}
+
+constexpr int kHudPrewarmIntervalFrames = 32;
+
 } // namespace
 
 void UiController::Initialize(ConfigManager* config,
@@ -235,6 +265,41 @@ void UiController::Initialize(ConfigManager* config,
             HookPoint::TakeDamage, HookTarget::All(),
             [this](TakeDamageContext& ctx, bool post) { return OnTakeDamage(ctx, post); },
             true);
+        m_hGameFrameHook = g_pSource2ModHooks->Hook(
+            HookPoint::GameFrame, HookTarget::All(),
+            [this](GameFrameContext&, bool) -> HookReturn<void> {
+                PrewarmPlayerHuds();
+                return Action::Ignore;
+            },
+            true);
+    }
+}
+
+void UiController::PrewarmPlayerHuds()
+{
+    // Spawn each human player's armory layout ahead of time (one per pass), so
+    // the client has the panel loaded before the first !ws and the expensive
+    // first-use work (entity spawn + CCSCustomHudLayoutState signature lookups)
+    // never runs inside the chat command handler.
+    if (++m_prewarmFrame < kHudPrewarmIntervalFrames)
+        return;
+    m_prewarmFrame = 0;
+
+    if (!m_config || m_config->Config().studio.defaultUiMode != UiMode::Panorama)
+        return;
+    if (!g_pSource2ModEntities || !g_pSource2ModEntities->GetGameRules() || !GetGlobalVars())
+        return;
+
+    const int maxClients = std::min<int>(static_cast<int>(GetGlobalVars()->maxClients), 64);
+    for (int i = 0; i < maxClients; ++i)
+    {
+        if (m_playerHuds[i].layout.Get())
+            continue;
+        auto* p = CCSPlayerController::FromSlot(i);
+        if (!p || p->IsBot() || !p->IsConnected() || p->GetSteamID() == 0)
+            continue;
+        EnsurePlayerHud(p);
+        return; // at most one spawn per pass
     }
 }
 
@@ -251,6 +316,11 @@ void UiController::Shutdown()
         {
             g_pSource2ModHooks->Unhook(m_hTakeDamageHook);
             m_hTakeDamageHook = 0;
+        }
+        if (m_hGameFrameHook)
+        {
+            g_pSource2ModHooks->Unhook(m_hGameFrameHook);
+            m_hGameFrameHook = 0;
         }
     }
     for (int i = 0; i < 64; ++i)
@@ -356,7 +426,10 @@ CCSCustomHudLayout* UiController::EnsurePlayerHud(CCSPlayerController* player)
     std::snprintf(targetName, sizeof(targetName), "s2m_ws_armory_%d", idx);
     CCSCustomHudLayout* lay = CCSCustomHudLayout::Create(layoutName, targetName);
     if (!lay)
+    {
+        SOURCE2MOD_LOG("custom_hud_layout '%s' olusturulamadi (slot %d); HTML menuye dusuluyor.\n", layoutName, idx);
         return nullptr;
+    }
 
     lay->HookClick([this](CCSPlayerController* p, CCSCustomHudLayout*, const char* panelId) {
         HandleHudClick(p, panelId);
@@ -365,7 +438,13 @@ CCSCustomHudLayout* UiController::EnsurePlayerHud(CCSPlayerController* player)
     g_pSource2ModTransmit->SetVisible(lay, player->GetPlayerSlot(), true);
 
     hs.layout = lay->GetHandle();
-    SetHudClass(hs, lay, "armory_root", "show", false, player);
+    // Warm the SDK's lazy CCSCustomHudLayoutState signature lookups here (normally
+    // from the GameFrame prewarm), never on the first click/command.
+    lay->SetHasClass("armory_root", "show", false, player);
+    hs.classCache["armory_root|show"] = false;
+    lay->SetDialogVariableString("hero_title", "text", "", player);
+    hs.varCache["hero_title|text"] = "";
+    SOURCE2MOD_LOG("Armory HUD hazir: layout '%s', slot %d.\n", layoutName, idx);
     return lay;
 }
 
@@ -380,8 +459,17 @@ void UiController::SetHudClass(PlayerHudSlot& hs, CCSCustomHudLayout* lay, const
     key.push_back('|');
     key.append(cls);
 
-    if (auto it = hs.classCache.find(key); it != hs.classCache.end() && it->second == hasClass)
+    auto it = hs.classCache.find(key);
+    if (it != hs.classCache.end() && it->second == hasClass)
         return;
+
+    // A freshly spawned layout has no classes: removing one that was never set
+    // would only intern the panel id and dirty the netvars for nothing.
+    if (it == hs.classCache.end() && !hasClass)
+    {
+        hs.classCache.emplace(std::move(key), false);
+        return;
+    }
 
     lay->SetHasClass(panelId, cls, hasClass, player);
     hs.classCache[std::move(key)] = hasClass;
@@ -991,7 +1079,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
                 if (state.ui.filterMode == 1 && !hasSkin) continue;
                 if (!matchesSearch(w.displayName, w.designerName, skinName)) continue;
 
-                const std::string iconCls = m_catalog->GetWeaponSkinIconClass(w.defIndex, eqPaint);
+                const std::string iconCls = DeferWeaponIcon(w.defIndex, eqPaint);
                 entries.push_back({
                     hasSkin ? skinName : "Silah",
                     w.displayName,
@@ -1023,7 +1111,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
         if (qLower.empty() && state.ui.filterMode == 0 && state.ui.rarityFilter == 0)
         {
             entries.push_back({
-                wName, "Varsayilan (Desensiz)", "STANDART", "r-common", m_catalog->GetBaseWeaponIconClass(defIdx),
+                wName, "Varsayilan (Desensiz)", "STANDART", "r-common", DeferWeaponIcon(defIdx, 0),
                 EconRarity::Common, defIdx, 0, "", 0, "", "weapon", std::to_string(defIdx) + ":0",
                 false, true, equippedPaint == 0, false
             });
@@ -1039,7 +1127,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
 
             entries.push_back({
                 wName, pk->displayName, RarityLabel(pk->rarity), RarityCssClass(pk->rarity),
-                m_catalog->GetWeaponSkinIconClass(defIdx, pk->id),
+                DeferWeaponIcon(defIdx, pk->id),
                 pk->rarity, defIdx, pk->id, "", 0, "", "weapon", key,
                 false, false, equippedPaint == pk->id, fav
             });
@@ -1064,8 +1152,8 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
                 if (state.ui.filterMode == 1 && !fav) continue;
                 if (!matchesSearch(k.displayName, k.designerName)) continue;
                 const std::string iconCls = (ex.knifeDef == k.defIndex && ex.knifePaint > 0)
-                                                ? m_catalog->GetWeaponSkinIconClass(k.defIndex, ex.knifePaint)
-                                                : m_catalog->GetBaseWeaponIconClass(k.defIndex);
+                                                ? DeferWeaponIcon(k.defIndex, ex.knifePaint)
+                                                : DeferWeaponIcon(k.defIndex, 0);
                 entries.push_back({
                     "Bicak Modeli", k.displayName, "BICAK", "r-gold", iconCls,
                     EconRarity::Immortal, k.defIndex, ex.knifePaint, k.modelPath, 0, "", "knife", std::to_string(k.defIndex),
@@ -1082,7 +1170,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
         if (qLower.empty() && state.ui.filterMode == 0 && state.ui.rarityFilter == 0)
         {
             entries.push_back({
-                kName, "Vanilla (Desensiz)", "VANILLA", "r-common", m_catalog->GetBaseWeaponIconClass(kDefIdx),
+                kName, "Vanilla (Desensiz)", "VANILLA", "r-common", DeferWeaponIcon(kDefIdx, 0),
                 EconRarity::Common, kDefIdx, 0, "", 0, "", "knife", std::to_string(kDefIdx) + ":0",
                 false, true, ex.knifeDef == kDefIdx && ex.knifePaint == 0, false
             });
@@ -1096,7 +1184,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             if (!matchesSearch(pk->displayName, pk->internalName, kName)) continue;
             entries.push_back({
                 kName, pk->displayName, RarityLabel(pk->rarity), RarityCssClass(pk->rarity),
-                m_catalog->GetWeaponSkinIconClass(kDefIdx, pk->id),
+                DeferWeaponIcon(kDefIdx, pk->id),
                 pk->rarity, kDefIdx, pk->id, "", 0, "", "knife", key,
                 false, false, ex.knifeDef == kDefIdx && ex.knifePaint == pk->id, fav
             });
@@ -1123,9 +1211,9 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
                 std::string iconCls;
                 const auto paints = m_catalog->GetPaintsForWeapon(g.defIndex, false);
                 if (ex.gloveDef == g.defIndex && ex.glovePaint > 0)
-                    iconCls = m_catalog->GetWeaponSkinIconClass(g.defIndex, ex.glovePaint);
+                    iconCls = DeferWeaponIcon(g.defIndex, ex.glovePaint);
                 else if (!paints.empty())
-                    iconCls = m_catalog->GetWeaponSkinIconClass(g.defIndex, paints[0]->id);
+                    iconCls = DeferWeaponIcon(g.defIndex, paints[0]->id);
                 entries.push_back({
                     "Eldiven Tipi", g.displayName, "ELDIVEN", "r-gold", iconCls,
                     EconRarity::Immortal, g.defIndex, ex.glovePaint, "", 0, "", "glove", std::to_string(g.defIndex),
@@ -1147,7 +1235,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             if (!matchesSearch(pk->displayName, pk->internalName, gName)) continue;
             entries.push_back({
                 gName, pk->displayName, RarityLabel(pk->rarity), RarityCssClass(pk->rarity),
-                m_catalog->GetWeaponSkinIconClass(gDefIdx, pk->id),
+                DeferWeaponIcon(gDefIdx, pk->id),
                 pk->rarity, gDefIdx, pk->id, "", 0, "", "glove", key,
                 false, false, ex.gloveDef == gDefIdx && ex.glovePaint == pk->id, fav
             });
@@ -1177,7 +1265,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
                                                                              : "AJAN";
             entries.push_back({
                 sideLbl, a.displayName, RarityLabel(a.rarity), RarityCssClass(a.rarity),
-                EconCatalog::ComputeEconCssClass(a.imageKey),
+                DeferImageIcon(a.imageKey),
                 a.rarity, a.defIndex, 0, a.modelPath, 0, "", "agent", a.modelPath,
                 false, false, ex.agentModel == a.modelPath, fav
             });
@@ -1209,7 +1297,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
                                                                              : "PAPER";
             entries.push_back({
                 "Sticker", st.displayName, finishTag, RarityCssClass(st.rarity),
-                EconCatalog::ComputeEconCssClass(st.imageKey),
+                DeferImageIcon(st.imageKey),
                 st.rarity, 0, 0, "", st.id, "", "sticker", key,
                 false, false, activeStickerId == st.id, fav
             });
@@ -1227,7 +1315,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             if (!matchesSearch(ch.displayName, ch.internalName)) continue;
             entries.push_back({
                 "Charm", ch.displayName, RarityLabel(ch.rarity), RarityCssClass(ch.rarity),
-                EconCatalog::ComputeEconCssClass(ch.imageKey),
+                DeferImageIcon(ch.imageKey),
                 ch.rarity, 0, 0, "", ch.id, "", "charm", key,
                 false, false, activeCharmId == ch.id, fav
             });
@@ -1252,7 +1340,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             const bool isSt = ContainsCaseInsensitive(mk.displayName, "stattrak");
             entries.push_back({
                 "Muzik Kiti", mk.displayName, isSt ? "STATTRAK" : "MUZIK", isSt ? "r-gold" : "r-milspec",
-                EconCatalog::ComputeEconCssClass(mk.imageKey),
+                DeferImageIcon(mk.imageKey),
                 isSt ? EconRarity::Immortal : EconRarity::Rare, 0, 0, "", mk.id, "", "music", key,
                 false, false, ex.musicKit == mk.id, fav
             });
@@ -1277,7 +1365,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             if (!matchesSearch(p.displayName, p.designerName)) continue;
             entries.push_back({
                 "Rozet", p.displayName, RarityLabel(p.rarity), RarityCssClass(p.rarity),
-                EconCatalog::ComputeEconCssClass(p.imageKey),
+                DeferImageIcon(p.imageKey),
                 p.rarity, p.defIndex, 0, "", p.defIndex, "", "pin", key,
                 false, false, ex.pinId == p.defIndex, fav
             });
@@ -1302,7 +1390,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             if (!matchesSearch(pa.displayName, pa.internalName)) continue;
             entries.push_back({
                 "Ajan Yamasi", pa.displayName, RarityLabel(pa.rarity), RarityCssClass(pa.rarity),
-                EconCatalog::ComputeEconCssClass(pa.imageKey),
+                DeferImageIcon(pa.imageKey),
                 pa.rarity, 0, 0, "", pa.id, "", "patch", key,
                 false, false, ex.patches[state.ui.activePatchSlot] == pa.id, fav
             });
@@ -1319,7 +1407,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             if (!matchesSearch(gr.displayName, gr.internalName)) continue;
             entries.push_back({
                 "Grafiti", gr.displayName, RarityLabel(gr.rarity), RarityCssClass(gr.rarity),
-                EconCatalog::ComputeEconCssClass(gr.imageKey),
+                DeferImageIcon(gr.imageKey),
                 gr.rarity, 0, 0, "", gr.id, "", "graffiti", key,
                 false, false, ex.graffitiId == gr.id, fav
             });
@@ -1976,7 +2064,7 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             SetHudVar(hs, lay, wLbl, "text", e.title.c_str(), player);
             SetHudVar(hs, lay, sLbl, "text", e.subtitle.c_str(), player);
             SetHudVar(hs, lay, tagLbl, "text", e.tagText.c_str(), player);
-            ApplyIconClass(hs, lay, iconId, hs.lastCardIconClass[i], e.iconClass, player);
+            ApplyIconClass(hs, lay, iconId, hs.lastCardIconClass[i], ResolveIconClass(m_catalog, e.iconClass), player);
         }
         else
         {

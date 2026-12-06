@@ -1,5 +1,6 @@
 #include "config_manager.h"
 
+#include <source2mod/ISource2ModApi.h>
 #include <source2mod/ISource2ModPlugin.h>
 #include <source2mod/sdk/schema/classes/CCSPlayerController.h>
 
@@ -99,6 +100,14 @@ void ConfigManager::LoadMainConfig(const std::string& dir)
         if (studio && studio->IsObject())
         {
             m_config.studio.layoutName = studio->GetString("layout", m_config.studio.layoutName.c_str());
+            // v2 configs still point at the removed 3D studio layout; the new
+            // C++ drives armory_root, so the old layout would stay invisible.
+            if (m_config.studio.layoutName.empty() || m_config.studio.layoutName == "s2m_weaponskins/studio")
+            {
+                SOURCE2MOD_LOG("config.json: eski layout '%s' -> 's2m_weaponskins/armory' olarak guncellendi.\n",
+                               m_config.studio.layoutName.c_str());
+                m_config.studio.layoutName = "s2m_weaponskins/armory";
+            }
             m_config.studio.smartCloseOnDamage = studio->GetBool("smart_close_on_damage", m_config.studio.smartCloseOnDamage);
             m_config.studio.freezeWhileOpen = studio->GetBool("freeze_while_open", m_config.studio.freezeWhileOpen);
             const std::string uiStr = ToLowerAscii(studio->GetString("default_ui_mode", "panorama"));

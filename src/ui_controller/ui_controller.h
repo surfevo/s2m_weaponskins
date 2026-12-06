@@ -118,6 +118,7 @@ private:
     void HandleHudClick(CCSPlayerController* player, const char* panelId);
     HookReturn<void> OnPlayerChat(PlayerChatContext& ctx, bool post);
     HookReturn<std::int64_t> OnTakeDamage(TakeDamageContext& ctx, bool post);
+    void PrewarmPlayerHuds();
     void RegisterCommands();
 
     // Command handlers
@@ -144,6 +145,8 @@ private:
     std::array<PlayerHudSlot, 64> m_playerHuds{};
     Source2ModHookId m_hChatHook = 0;
     Source2ModHookId m_hTakeDamageHook = 0;
+    Source2ModHookId m_hGameFrameHook = 0;
+    int m_prewarmFrame = 0;
     std::vector<std::unique_ptr<CenterHtmlMenu>> m_activeHtmlMenus;
 };
 
