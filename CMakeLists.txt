@@ -31,7 +31,6 @@ add_source2mod_plugin(s2m_weaponskins
     src/inspect_codec/inspect_codec.cpp
     src/storage/storage_manager.cpp
     src/skin_applier/skin_applier.cpp
-    src/studio_3d/studio_3d.cpp
     src/ui_controller/ui_controller.cpp
     src/public_api/public_api.cpp
 )

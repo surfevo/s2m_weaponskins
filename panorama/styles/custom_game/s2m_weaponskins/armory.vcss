@@ -1,0 +1,1233 @@
+/* S2M WeaponSkins v3 — Tactical Command Locker & Vitrin/Dock Panorama Stylesheet */
+
+.armory-screen {
+    width: 100%;
+    height: 100%;
+    z-index: 9500;
+}
+
+.armory-backdrop {
+    width: 100%;
+    height: 100%;
+    background-color: #05080dcc;
+    visibility: collapse;
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 0.14s;
+    transition-timing-function: ease-out;
+}
+
+.armory-backdrop.show {
+    visibility: visible;
+    opacity: 1;
+}
+
+.armory-window {
+    width: 1440px;
+    height: 860px;
+    horizontal-align: center;
+    vertical-align: center;
+    flow-children: right;
+    background-color: #090c11fa;
+    border: 1px solid #263142;
+    border-radius: 6px;
+    box-shadow: #000000d9 0px 18px 48px 0px;
+}
+
+/* ---- Stock CS2 Vector Icons ---- */
+.ico {
+    width: 14px;
+    height: 14px;
+    vertical-align: center;
+    background-size: contains;
+    background-position: center;
+    background-repeat: no-repeat;
+    wash-color: #94a3b8;
+}
+
+.ico-weapons  { background-image: url( "s2r://panorama/images/icons/equipment/deagle.vsvg" ); }
+.ico-knives   { background-image: url( "s2r://panorama/images/icons/equipment/melee.vsvg" ); }
+.ico-gloves   { background-image: url( "s2r://panorama/images/icons/equipment/clothing_hands.vsvg" ); }
+.ico-agents   { background-image: url( "s2r://panorama/images/icons/ui/ct_silhouette.vsvg" ); }
+.ico-stickers { background-image: url( "s2r://panorama/images/icons/ui/sticker.vsvg" ); }
+.ico-key      { background-image: url( "s2r://panorama/images/icons/ui/key.vsvg" ); }
+.ico-music    { background-image: url( "s2r://panorama/images/icons/ui/music_kit.vsvg" ); }
+.ico-pins     { background-image: url( "s2r://panorama/images/icons/equipment/flair0.vsvg" ); }
+.ico-shield   { background-image: url( "s2r://panorama/images/icons/ui/shield.vsvg" ); }
+.ico-graffiti { background-image: url( "s2r://panorama/images/icons/equipment/spray0.vsvg" ); }
+.ico-settings { background-image: url( "s2r://panorama/images/icons/ui/settings.vsvg" ); }
+.ico-search   { background-image: url( "s2r://panorama/images/icons/ui/search.vsvg" ); }
+.ico-globe    { background-image: url( "s2r://panorama/images/icons/ui/globe.vsvg" ); }
+.ico-shuffle  { background-image: url( "s2r://panorama/images/icons/ui/refresh_skinny.vsvg" ); }
+.ico-refresh  { background-image: url( "s2r://panorama/images/icons/ui/refresh.vsvg" ); }
+.ico-star     { background-image: url( "s2r://panorama/images/icons/ui/icon_star.vsvg" ); }
+.ico-exit     { background-image: url( "s2r://panorama/images/icons/ui/exit.vsvg" ); }
+.ico-back     { background-image: url( "s2r://panorama/images/icons/ui/pan_arrow_left.vsvg" ); }
+.ico-tiles    { background-image: url( "s2r://panorama/images/icons/ui/large_tiles.vsvg" ); }
+.ico-edit     { background-image: url( "s2r://panorama/images/icons/ui/edit.vsvg" ); }
+.ico-play     { background-image: url( "s2r://panorama/images/icons/ui/play_circle.vsvg" ); }
+.ico-cancel   { background-image: url( "s2r://panorama/images/icons/ui/cancel.vsvg" ); }
+.ico-plus     { background-image: url( "s2r://panorama/images/icons/ui/plus.vsvg" ); }
+
+/* ---- Left Navigation Rail ---- */
+.left-rail {
+    width: 196px;
+    height: 100%;
+    flow-children: down;
+    background-color: #0b0f16ff;
+    border-right: 1px solid #1e2736;
+}
+
+.rail-brand {
+    width: 100%;
+    height: 50px;
+    flow-children: right;
+    padding: 0px 14px;
+    border-bottom: 1px solid #1e2736;
+    background-color: #090c11ff;
+}
+
+.brand-badge {
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    background-color: #132234ff;
+    border: 1px solid #38bdf866;
+    vertical-align: center;
+    margin-right: 9px;
+}
+
+.brand-badge .ico {
+    horizontal-align: center;
+    vertical-align: center;
+    wash-color: #38bdf8;
+}
+
+.brand-title {
+    font-family: Stratum2;
+    font-size: 14px;
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    color: #f1f5f9ff;
+    vertical-align: center;
+}
+
+.rail-controls {
+    width: 100%;
+    flow-children: down;
+    padding: 10px 10px 8px 10px;
+    border-bottom: 1px solid #1e2736;
+}
+
+.prof-row, .team-row {
+    width: 100%;
+    flow-children: right;
+    margin-bottom: 6px;
+}
+
+.prof-btn {
+    width: fill-parent-flow(1.0);
+    height: 26px;
+    background-color: #121823ff;
+    border: 1px solid #222c3c;
+    border-radius: 3px;
+    margin-right: 4px;
+}
+
+.prof-btn Label, .team-btn Label {
+    horizontal-align: center;
+    vertical-align: center;
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #94a3b8ff;
+}
+
+.prof-btn:hover, .team-btn:hover {
+    background-color: #192231ff;
+    border: 1px solid #38bdf888;
+}
+
+.prof-btn.active, .team-btn.active {
+    background-color: #38bdf8;
+    border: 1px solid #38bdf8;
+}
+
+.prof-btn.active Label, .team-btn.active Label {
+    color: #070b10ff;
+}
+
+.team-btn {
+    width: fill-parent-flow(1.0);
+    height: 26px;
+    background-color: #121823ff;
+    border: 1px solid #222c3c;
+    border-radius: 3px;
+    margin-right: 4px;
+}
+
+.sync-btn {
+    width: 100%;
+    height: 26px;
+    flow-children: right;
+    padding: 0px 10px;
+    background-color: #101722ff;
+    border: 1px solid #243042;
+    border-radius: 3px;
+}
+
+.sync-btn .ico {
+    width: 12px;
+    height: 12px;
+    margin-right: 7px;
+    wash-color: #38bdf8;
+}
+
+.sync-btn Label {
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #bae6fdff;
+    vertical-align: center;
+}
+
+.sync-btn:hover {
+    background-color: #162436ff;
+    border: 1px solid #38bdf8;
+}
+
+.rail-nav {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    flow-children: down;
+    padding: 8px 8px;
+}
+
+.nav-item {
+    width: 100%;
+    height: 36px;
+    flow-children: right;
+    border-radius: 4px;
+    margin-bottom: 3px;
+    background-color: #00000000;
+    border: 1px solid #00000000;
+}
+
+.nav-bar {
+    width: 3px;
+    height: 18px;
+    vertical-align: center;
+    border-radius: 2px;
+    background-color: #00000000;
+    margin-right: 9px;
+}
+
+.nav-ico {
+    width: 15px;
+    height: 15px;
+    margin-right: 10px;
+    wash-color: #8b9bb4;
+}
+
+.nav-item Label {
+    font-family: Stratum2;
+    font-size: 13px;
+    color: #b4c0d2ff;
+    vertical-align: center;
+}
+
+.nav-item:hover {
+    background-color: #131a25ff;
+}
+
+.nav-item:hover Label {
+    color: #f1f5f9ff;
+}
+
+.nav-item.active {
+    background-color: #132234ff;
+    border: 1px solid #38bdf855;
+}
+
+.nav-item.active .nav-bar {
+    background-color: #38bdf8;
+}
+
+.nav-item.active .nav-ico {
+    wash-color: #38bdf8;
+}
+
+.nav-item.active Label {
+    color: #f8fafcff;
+    font-weight: bold;
+}
+
+.rail-footer {
+    width: 100%;
+    flow-children: down;
+    padding: 8px 10px 10px 10px;
+    border-top: 1px solid #1e2736;
+}
+
+.util-btn {
+    width: 100%;
+    height: 30px;
+    flow-children: right;
+    padding: 0px 10px;
+    background-color: #10151eff;
+    border: 1px solid #222c3c;
+    border-radius: 3px;
+    margin-bottom: 5px;
+}
+
+.util-ico {
+    width: 13px;
+    height: 13px;
+    margin-right: 8px;
+    wash-color: #8b9bb4;
+}
+
+.util-btn Label {
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #cbd5e1ff;
+    vertical-align: center;
+}
+
+.util-btn:hover {
+    background-color: #182130ff;
+    border: 1px solid #38bdf888;
+}
+
+.util-btn.active {
+    background-color: #152b3dff;
+    border: 1px solid #38bdf8;
+}
+
+.util-btn.active .util-ico {
+    wash-color: #38bdf8;
+}
+
+.util-btn.active Label {
+    color: #38bdf8;
+}
+
+/* ---- Right Main Column ---- */
+.main-col {
+    width: fill-parent-flow(1.0);
+    height: 100%;
+    flow-children: down;
+}
+
+/* ---- Top Contextual Header Bar ---- */
+.top-bar {
+    width: 100%;
+    height: 50px;
+    flow-children: right;
+    padding: 0px 16px;
+    background-color: #0b0f16ff;
+    border-bottom: 1px solid #1e2736;
+}
+
+.top-title-wrap {
+    flow-children: right;
+    vertical-align: center;
+    margin-right: 14px;
+}
+
+.rarity-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    background-color: #38bdf8;
+    vertical-align: center;
+    margin-right: 9px;
+}
+
+.rarity-dot.r-covert     { background-color: #eb4b4b; }
+.rarity-dot.r-classified { background-color: #d32ce6; }
+.rarity-dot.r-restricted { background-color: #8847ff; }
+.rarity-dot.r-milspec    { background-color: #4b69ff; }
+.rarity-dot.r-gold       { background-color: #e4ae39; }
+.rarity-dot.r-common     { background-color: #6b7685; }
+
+.hero-title {
+    font-family: Stratum2;
+    font-size: 16px;
+    font-weight: bold;
+    color: #f8fafcff;
+    vertical-align: center;
+    margin-right: 10px;
+    white-space: nowrap;
+}
+
+.hero-sub {
+    font-family: Stratum2;
+    font-size: 12px;
+    color: #8b9bb4ff;
+    vertical-align: center;
+    white-space: nowrap;
+}
+
+.top-badges {
+    flow-children: right;
+    vertical-align: center;
+    width: fill-parent-flow(1.0);
+}
+
+.badge-pill {
+    padding: 3px 8px;
+    border-radius: 3px;
+    background-color: #151c27ff;
+    border: 1px solid #2b384c;
+    margin-right: 6px;
+    vertical-align: center;
+    visibility: collapse;
+}
+
+.badge-pill.show { visibility: visible; }
+.badge-pill Label {
+    font-family: Stratum2;
+    font-size: 10px;
+    font-weight: bold;
+    color: #e2e8f0ff;
+    letter-spacing: 0.6px;
+}
+
+.badge-pill.r-covert     { background-color: #3a1418ff; border: 1px solid #eb4b4b; }
+.badge-pill.r-classified { background-color: #331338ff; border: 1px solid #d32ce6; }
+.badge-pill.r-restricted { background-color: #241740ff; border: 1px solid #8847ff; }
+.badge-pill.r-milspec    { background-color: #141e3fff; border: 1px solid #4b69ff; }
+.badge-pill.r-gold       { background-color: #33270eff; border: 1px solid #e4ae39; }
+.badge-pill.r-gold Label { color: #f6cb64ff; }
+
+.badge-st {
+    background-color: #2f210eff;
+    border: 1px solid #f0b93c;
+}
+.badge-st Label { color: #f6cb64ff; }
+
+.badge-nt {
+    background-color: #132234ff;
+    border: 1px solid #38bdf866;
+}
+.badge-nt Label { color: #bae6fdff; }
+
+.insp-tabs {
+    flow-children: right;
+    vertical-align: center;
+    background-color: #070a0fff;
+    border: 1px solid #222c3c;
+    border-radius: 4px;
+    padding: 2px;
+    margin-right: 12px;
+    visibility: collapse;
+}
+
+.insp-tabs.show { visibility: visible; }
+
+.insp-tab {
+    padding: 5px 14px;
+    border-radius: 3px;
+}
+
+.insp-tab Label {
+    font-family: Stratum2;
+    font-size: 12px;
+    font-weight: bold;
+    color: #8b9bb4ff;
+}
+
+.insp-tab:hover Label { color: #f1f5f9ff; }
+
+.insp-tab.active {
+    background-color: #38bdf8;
+}
+
+.insp-tab.active Label {
+    color: #070b10ff;
+}
+
+.top-actions {
+    flow-children: right;
+    vertical-align: center;
+}
+
+.top-btn {
+    height: 30px;
+    flow-children: right;
+    padding: 0px 10px;
+    background-color: #141b26ff;
+    border: 1px solid #263142;
+    border-radius: 3px;
+    margin-left: 6px;
+    vertical-align: center;
+}
+
+.btn-ico {
+    width: 12px;
+    height: 12px;
+    margin-right: 6px;
+    wash-color: #94a3b8;
+}
+
+.top-btn Label {
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #cbd5e1ff;
+    vertical-align: center;
+}
+
+.top-btn:hover {
+    background-color: #1c2635ff;
+    border: 1px solid #38bdf8;
+}
+
+.top-btn.active {
+    background-color: #33270eff;
+    border: 1px solid #f0b93c;
+}
+.top-btn.active .btn-ico { wash-color: #f0b93c; }
+.top-btn.active Label { color: #f6cb64ff; }
+
+.btn-close {
+    background-color: #2c1215ff;
+    border: 1px solid #8a2c32;
+}
+.btn-close .btn-ico { wash-color: #fca5a5; }
+.btn-close Label { color: #fecacaff; }
+.btn-close:hover {
+    background-color: #dc2626;
+    border: 1px solid #ef4444;
+}
+.btn-close:hover .btn-ico { wash-color: #ffffff; }
+.btn-close:hover Label { color: #ffffff; }
+
+/* ---- Center Hero Stage ---- */
+.stage-area {
+    width: 100%;
+    height: 446px;
+    flow-children: right;
+    padding: 12px 14px 8px 14px;
+    background-color: gradient( radial, 50% 45%, 0% 0%, 60% 60%, from( #131c2bff ), to( #090c11ff ) );
+}
+
+.armory-backdrop.grid-mode .stage-area {
+    visibility: collapse;
+}
+
+.stage-flank {
+    width: 318px;
+    height: 100%;
+    flow-children: down;
+    vertical-align: center;
+}
+
+.stage-center {
+    width: fill-parent-flow(1.0);
+    height: 100%;
+    flow-children: down;
+    padding: 0px 14px;
+}
+
+.hero-stage {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    border-radius: 6px;
+    border: 1px solid #1e2736;
+    background-color: #0c1118cc;
+}
+
+.hero-stage.r-covert     { border: 1px solid #eb4b4b55; }
+.hero-stage.r-classified { border: 1px solid #d32ce655; }
+.hero-stage.r-restricted { border: 1px solid #8847ff55; }
+.hero-stage.r-milspec    { border: 1px solid #4b69ff55; }
+.hero-stage.r-gold       { border: 1px solid #e4ae3966; }
+
+.hero-glow {
+    width: 100%;
+    height: 100%;
+    background-color: gradient( radial, 50% 50%, 0% 0%, 48% 54%, from( #38bdf824 ), to( #00000000 ) );
+}
+
+.hero-stage.r-covert .hero-glow     { background-color: gradient( radial, 50% 50%, 0% 0%, 48% 54%, from( #eb4b4b38 ), to( #00000000 ) ); }
+.hero-stage.r-classified .hero-glow { background-color: gradient( radial, 50% 50%, 0% 0%, 48% 54%, from( #d32ce638 ), to( #00000000 ) ); }
+.hero-stage.r-restricted .hero-glow { background-color: gradient( radial, 50% 50%, 0% 0%, 48% 54%, from( #8847ff38 ), to( #00000000 ) ); }
+.hero-stage.r-milspec .hero-glow    { background-color: gradient( radial, 50% 50%, 0% 0%, 48% 54%, from( #4b69ff38 ), to( #00000000 ) ); }
+.hero-stage.r-gold .hero-glow       { background-color: gradient( radial, 50% 50%, 0% 0%, 48% 54%, from( #e4ae3940 ), to( #00000000 ) ); }
+
+/* NEVER set background-image on .hero-img — econ_thumbs.vcss_c provides it via .econ-* */
+.hero-img {
+    width: 82%;
+    height: 82%;
+    horizontal-align: center;
+    vertical-align: center;
+    background-size: contains;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+.hero-meta-lbl {
+    horizontal-align: center;
+    vertical-align: bottom;
+    margin-bottom: 10px;
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 0.8px;
+    color: #94a3b8ff;
+}
+
+/* ---- Attachment Strip (5 Sticker + 1 Charm) ---- */
+.attach-strip {
+    horizontal-align: center;
+    margin-top: 8px;
+    flow-children: right;
+    padding: 5px 8px;
+    background-color: #0d121aff;
+    border: 1px solid #1e2736;
+    border-radius: 5px;
+    visibility: collapse;
+}
+
+.attach-strip.show { visibility: visible; }
+
+.att-slot {
+    width: 58px;
+    height: 58px;
+    background-color: #131a26ff;
+    border: 1px solid #263142;
+    border-radius: 4px;
+    margin-right: 6px;
+}
+
+.att-slot:hover {
+    background-color: #1a2434ff;
+    border: 1px solid #38bdf8;
+}
+
+.att-slot.active {
+    border: 1px solid #38bdf8;
+    background-color: #132234ff;
+}
+
+.att-charm {
+    margin-right: 0px;
+    border: 1px solid #e4ae3955;
+}
+
+.att-ico {
+    width: 40px;
+    height: 40px;
+    horizontal-align: center;
+    margin-top: 3px;
+    background-size: contains;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+.att-plus {
+    width: 16px;
+    height: 16px;
+    horizontal-align: center;
+    vertical-align: center;
+    margin-bottom: 8px;
+    wash-color: #64748b;
+    visibility: collapse;
+}
+
+.att-plus.show { visibility: visible; }
+
+.att-lbl {
+    horizontal-align: center;
+    vertical-align: bottom;
+    margin-bottom: 2px;
+    font-family: Stratum2;
+    font-size: 9px;
+    font-weight: bold;
+    color: #8b9bb4ff;
+}
+
+.att-sep {
+    width: 1px;
+    height: 42px;
+    vertical-align: center;
+    background-color: #263142;
+    margin: 0px 8px 0px 2px;
+}
+
+/* ---- Flanking Inspector Cards ---- */
+.flank-card {
+    width: 100%;
+    flow-children: down;
+    background-color: #0e131cff;
+    border: 1px solid #222c3c;
+    border-radius: 5px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    visibility: collapse;
+}
+
+.flank-card.show { visibility: visible; }
+
+.card-head {
+    width: 100%;
+    flow-children: right;
+    margin-bottom: 7px;
+}
+
+.card-lbl {
+    width: fill-parent-flow(1.0);
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 0.7px;
+    color: #8b9bb4ff;
+    vertical-align: center;
+}
+
+.card-val {
+    font-family: Stratum2;
+    font-size: 12px;
+    font-weight: bold;
+    color: #f1f5f9ff;
+    vertical-align: center;
+}
+
+.card-val-cyan {
+    font-family: Stratum2;
+    font-size: 12px;
+    font-weight: bold;
+    color: #38bdf8;
+    vertical-align: center;
+}
+
+.card-val-gold {
+    font-family: Stratum2;
+    font-size: 12px;
+    font-weight: bold;
+    color: #f0b93c;
+    vertical-align: center;
+}
+
+.seg-track {
+    width: 100%;
+    height: 18px;
+    flow-children: right;
+    background-color: #080b10ff;
+    border: 1px solid #222c3c;
+    border-radius: 3px;
+    padding: 2px;
+    margin-bottom: 7px;
+}
+
+.flex-fill {
+    width: fill-parent-flow(1.0);
+    margin-right: 4px;
+}
+
+.seg {
+    width: fill-parent-flow(1.0);
+    height: 100%;
+    background-color: #1a2230ff;
+    margin-right: 2px;
+    border-radius: 1px;
+}
+
+.seg:hover { background-color: #334155ff; }
+.seg.filled { background-color: #38bdf8; }
+
+/* 5-Color FN -> BS Float Spectrum */
+.seg.f-fn { background-color: #12291cff; }
+.seg.f-mw { background-color: #112736ff; }
+.seg.f-ft { background-color: #2b240eff; }
+.seg.f-ww { background-color: #2e1b0eff; }
+.seg.f-bs { background-color: #2d1417ff; }
+
+.seg.f-fn.filled { background-color: #22c55e; }
+.seg.f-mw.filled { background-color: #38bdf8; }
+.seg.f-ft.filled { background-color: #eab308; }
+.seg.f-ww.filled { background-color: #f97316; }
+.seg.f-bs.filled { background-color: #ef4444; }
+
+.btn-row, .btn-row-tight {
+    width: 100%;
+    flow-children: right;
+    margin-bottom: 5px;
+}
+
+.btn-col {
+    width: fill-parent-flow(1.0);
+    flow-children: down;
+}
+
+.chip-btn {
+    padding: 5px 8px;
+    background-color: #151c27ff;
+    border: 1px solid #263142;
+    border-radius: 3px;
+    margin-right: 4px;
+    vertical-align: center;
+}
+
+.chip-btn Label {
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #cbd5e1ff;
+    horizontal-align: center;
+}
+
+.chip-btn:hover {
+    background-color: #1e2838ff;
+    border: 1px solid #38bdf8;
+}
+
+.chip-btn.active {
+    background-color: #38bdf8;
+    border: 1px solid #38bdf8;
+}
+
+.chip-btn.active Label { color: #070b10ff; }
+
+.chip-btn.wear-fn.active { background-color: #22c55e; border: 1px solid #22c55e; }
+.chip-btn.wear-mw.active { background-color: #38bdf8; border: 1px solid #38bdf8; }
+.chip-btn.wear-ft.active { background-color: #eab308; border: 1px solid #eab308; }
+.chip-btn.wear-ww.active { background-color: #f97316; border: 1px solid #f97316; }
+.chip-btn.wear-bs.active { background-color: #ef4444; border: 1px solid #ef4444; }
+
+.chip-accent {
+    background-color: #13283dff;
+    border: 1px solid #38bdf888;
+    margin-bottom: 4px;
+}
+.chip-accent Label { color: #bae6fdff; }
+
+.preview-row {
+    width: 100%;
+    flow-children: right;
+    margin-bottom: 8px;
+}
+
+.preview-thumb {
+    width: 56px;
+    height: 56px;
+    background-color: #080b10ff;
+    border: 1px solid #263142;
+    border-radius: 4px;
+    background-size: contains;
+    background-position: center;
+    background-repeat: no-repeat;
+    margin-right: 8px;
+}
+
+.meta-split {
+    width: 100%;
+    flow-children: right;
+}
+
+.meta-tile {
+    width: fill-parent-flow(1.0);
+    flow-children: down;
+    background-color: #131a26ff;
+    border: 1px solid #263142;
+    border-radius: 4px;
+    padding: 8px 10px;
+    margin-right: 6px;
+}
+
+.meta-tile:hover {
+    background-color: #1b2434ff;
+    border: 1px solid #38bdf8;
+}
+
+.meta-tile.active {
+    background-color: #2a200eff;
+    border: 1px solid #f0b93c;
+}
+
+.meta-k {
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #94a3b8ff;
+    margin-bottom: 3px;
+}
+
+.meta-v {
+    font-family: Stratum2;
+    font-size: 12px;
+    font-weight: bold;
+    color: #f8fafcff;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.meta-tile.active .meta-k { color: #f6cb64ff; }
+.meta-ico { width: 12px; height: 12px; wash-color: #38bdf8; }
+
+/* ---- Patches, Music Preview & Info Cards ---- */
+.patch-row {
+    width: 100%;
+    flow-children: right;
+    margin-bottom: 8px;
+}
+
+.patch-box {
+    width: fill-parent-flow(1.0);
+    height: 62px;
+    flow-children: down;
+    background-color: #131a26ff;
+    border: 1px solid #263142;
+    border-radius: 4px;
+    padding: 4px;
+    margin-right: 4px;
+}
+
+.patch-box:hover { border: 1px solid #38bdf8; }
+.patch-box.active { border: 1px solid #38bdf8; background-color: #132234ff; }
+
+.patch-ico {
+    width: 36px;
+    height: 36px;
+    horizontal-align: center;
+    background-size: contains;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+.patch-lbl {
+    horizontal-align: center;
+    font-family: Stratum2;
+    font-size: 9px;
+    font-weight: bold;
+    color: #8b9bb4ff;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.track-btn {
+    width: 100%;
+    height: 32px;
+    flow-children: right;
+    padding: 0px 10px;
+    background-color: #131a26ff;
+    border: 1px solid #263142;
+    border-radius: 4px;
+    margin-bottom: 4px;
+}
+
+.track-btn Label {
+    width: fill-parent-flow(1.0);
+    font-family: Stratum2;
+    font-size: 12px;
+    font-weight: bold;
+    color: #cbd5e1ff;
+    vertical-align: center;
+}
+
+.track-ico { width: 14px; height: 14px; wash-color: #38bdf8; }
+
+.track-btn:hover { background-color: #1a2434ff; border: 1px solid #38bdf8; }
+.track-btn.active { background-color: #13283dff; border: 1px solid #38bdf8; }
+.track-btn.active Label { color: #38bdf8; }
+
+.track-stop {
+    width: 100%;
+    flow-children: right;
+    margin-top: 2px;
+    padding: 5px 10px;
+}
+
+.info-kv {
+    width: 100%;
+    flow-children: right;
+    padding: 5px 0px;
+    border-bottom: 1px solid #1a2230;
+}
+
+.kv-k {
+    width: 96px;
+    font-family: Stratum2;
+    font-size: 11px;
+    color: #8b9bb4ff;
+}
+
+.kv-v {
+    width: fill-parent-flow(1.0);
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #f1f5f9ff;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.kv-v-gold {
+    width: fill-parent-flow(1.0);
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #f0b93c;
+}
+
+.spray-btn {
+    width: 100%;
+    margin-top: 8px;
+    visibility: collapse;
+}
+.spray-btn.show { visibility: visible; }
+
+.sync-r-btn {
+    width: 100%;
+    margin-top: 8px;
+}
+
+/* ---- Bottom Dock & Expandable 5x3 Catalog ---- */
+.dock-panel {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    flow-children: down;
+    background-color: #0b0f16ff;
+    border-top: 1px solid #1e2736;
+    padding: 8px 14px 10px 14px;
+}
+
+.dock-head {
+    width: 100%;
+    height: 34px;
+    flow-children: right;
+    margin-bottom: 6px;
+}
+
+.dock-title {
+    font-family: Stratum2;
+    font-size: 13px;
+    font-weight: bold;
+    color: #f1f5f9ff;
+    vertical-align: center;
+    margin-right: 8px;
+}
+
+.dock-count {
+    font-family: Stratum2;
+    font-size: 12px;
+    color: #8b9bb4ff;
+    vertical-align: center;
+    margin-right: 12px;
+}
+
+.dock-spacer {
+    width: fill-parent-flow(1.0);
+}
+
+.dock-btn, .dock-pill {
+    height: 28px;
+    flow-children: right;
+    padding: 0px 10px;
+    background-color: #141b26ff;
+    border: 1px solid #263142;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: center;
+}
+
+.dock-btn Label, .dock-pill Label {
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #cbd5e1ff;
+    vertical-align: center;
+}
+
+.dock-btn:hover, .dock-pill:hover {
+    background-color: #1c2636ff;
+    border: 1px solid #38bdf8;
+}
+
+.dock-pill.active {
+    background-color: #38bdf8;
+    border: 1px solid #38bdf8;
+}
+.dock-pill.active Label { color: #070b10ff; }
+
+.dock-pill.hidden { visibility: collapse; }
+
+.back-btn { visibility: collapse; }
+.back-btn.show { visibility: visible; }
+
+.search-clear {
+    visibility: collapse;
+    background-color: #2f210eff;
+    border: 1px solid #f0b93c;
+}
+.search-clear Label { color: #f6cb64ff; }
+.search-clear.show { visibility: visible; }
+
+.grid-toggle {
+    background-color: #132234ff;
+    border: 1px solid #38bdf866;
+}
+.grid-toggle .btn-ico { wash-color: #38bdf8; }
+.grid-toggle Label { color: #bae6fdff; }
+.grid-toggle.active {
+    background-color: #38bdf8;
+    border: 1px solid #38bdf8;
+}
+.grid-toggle.active .btn-ico { wash-color: #070b10ff; }
+.grid-toggle.active Label { color: #070b10ff; }
+
+.pager-lbl {
+    font-family: Stratum2;
+    font-size: 12px;
+    font-weight: bold;
+    color: #cbd5e1ff;
+    vertical-align: center;
+    margin: 0px 8px 0px 3px;
+}
+
+.sub-bar {
+    width: 100%;
+    height: 30px;
+    flow-children: right;
+    margin-bottom: 8px;
+    visibility: collapse;
+}
+.sub-bar.show { visibility: visible; }
+
+.sub-pill, .rar-pill {
+    height: 24px;
+    padding: 0px 9px;
+    background-color: #121823ff;
+    border: 1px solid #222c3c;
+    border-radius: 3px;
+    margin-right: 4px;
+    vertical-align: center;
+    visibility: collapse;
+}
+
+.sub-pill.show, .rar-pill.show { visibility: visible; }
+
+.sub-pill Label, .rar-pill Label {
+    font-family: Stratum2;
+    font-size: 11px;
+    font-weight: bold;
+    color: #94a3b8ff;
+    vertical-align: center;
+}
+
+.sub-pill:hover, .rar-pill:hover { border: 1px solid #38bdf8; }
+.sub-pill.active { background-color: #1a2d42ff; border: 1px solid #38bdf8; }
+.sub-pill.active Label { color: #38bdf8; }
+
+.rar-pill.rar-covert Label     { color: #f87171ff; }
+.rar-pill.rar-classified Label { color: #e879f9ff; }
+.rar-pill.rar-restricted Label { color: #a78bfaff; }
+.rar-pill.rar-milspec Label    { color: #60a5faff; }
+
+.rar-pill.active { background-color: #1e293bff; border: 1px solid #f1f5f9; }
+.rar-pill.rar-covert.active     { background-color: #3a1418ff; border: 1px solid #eb4b4b; }
+.rar-pill.rar-classified.active { background-color: #331338ff; border: 1px solid #d32ce6; }
+.rar-pill.rar-restricted.active { background-color: #241740ff; border: 1px solid #8847ff; }
+.rar-pill.rar-milspec.active    { background-color: #141e3fff; border: 1px solid #4b69ff; }
+
+/* ---- Econ Card Grid (5x1 Vitrin / 5x3 Grid) ---- */
+.catalog-grid {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    flow-children: right-wrap;
+    padding-top: 2px;
+}
+
+/* 1216px inner width -> 5 * (232 + 10) = 1210px <= 1216px */
+.skin-card {
+    width: 232px;
+    height: 204px;
+    flow-children: down;
+    background-color: #111620ff;
+    border: 1px solid #222c3c;
+    border-bottom: 3px solid #4b69ff;
+    border-radius: 5px;
+    padding: 8px 10px;
+    margin: 0px 10px 10px 0px;
+    visibility: collapse;
+}
+
+.skin-card.show { visibility: visible; }
+.skin-card:hover { background-color: #18202eff; border: 1px solid #38bdf8aa; }
+.skin-card.selected { background-color: #162232ff; border: 1px solid #38bdf8; }
+
+.skin-card.r-covert     { border-bottom: 3px solid #eb4b4b; }
+.skin-card.r-classified { border-bottom: 3px solid #d32ce6; }
+.skin-card.r-restricted { border-bottom: 3px solid #8847ff; }
+.skin-card.r-milspec    { border-bottom: 3px solid #4b69ff; }
+.skin-card.r-gold       { border-bottom: 3px solid #e4ae39; }
+.skin-card.r-common     { border-bottom: 3px solid #6b7685; }
+
+.card-top {
+    width: 100%;
+    flow-children: right;
+    height: 18px;
+}
+
+.card-w {
+    width: fill-parent-flow(1.0);
+    font-family: Stratum2;
+    font-size: 11px;
+    color: #8b9bb4ff;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    vertical-align: center;
+}
+
+.card-eq {
+    font-family: Stratum2;
+    font-size: 9px;
+    font-weight: bold;
+    color: #090c11ff;
+    background-color: #f0b93c;
+    border-radius: 2px;
+    padding: 1px 5px;
+    vertical-align: center;
+    visibility: collapse;
+}
+.card-eq.show { visibility: visible; }
+
+/* NEVER set background-image here — econ_thumbs.vcss_c provides it via .econ-* */
+.card-icon {
+    width: 100%;
+    height: fill-parent-flow(1.0);
+    background-size: contains;
+    background-position: center;
+    background-repeat: no-repeat;
+    margin: 4px 0px;
+}
+
+.card-foot {
+    width: 100%;
+    flow-children: right;
+    height: 18px;
+}
+
+.card-s {
+    width: fill-parent-flow(1.0);
+    font-family: Stratum2;
+    font-size: 12px;
+    font-weight: bold;
+    color: #f1f5f9ff;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    vertical-align: center;
+    margin-right: 4px;
+}
+
+.card-tag {
+    font-family: Stratum2;
+    font-size: 10px;
+    font-weight: bold;
+    color: #94a3b8ff;
+    vertical-align: center;
+    white-space: nowrap;
+}

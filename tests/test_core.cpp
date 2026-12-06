@@ -373,6 +373,51 @@ void TestAgentNormalizationAndLegacyWeaponMatch()
     std::printf("[PASS] TestAgentNormalizationAndLegacyWeaponMatch\n");
 }
 
+void TestArmoryRarityAndMusicInternalName()
+{
+    EconCatalog catalog;
+    const std::string itemsGame =
+        "\"items_game\"\n"
+        "{\n"
+        "  \"items\"\n"
+        "  {\n"
+        "    \"7\" { \"name\" \"weapon_ak47\" \"item_name\" \"AK-47\" }\n"
+        "    \"4726\" { \"name\" \"customplayer_tm_professional_varf\" \"prefab\" \"customplayertradable\" \"item_name\" \"Miami Darryl\" \"item_rarity\" \"ancient\" \"model_player\" \"characters/models/tm_professional/tm_professional_varf.vmdl\" }\n"
+        "  }\n"
+        "  \"paint_kits_rarity\"\n"
+        "  {\n"
+        "    \"cu_ak47_classified\" \"legendary\"\n"
+        "  }\n"
+        "  \"paint_kits\"\n"
+        "  {\n"
+        "    \"555\" { \"name\" \"cu_ak47_classified\" \"description_tag\" \"Classified Skin\" }\n"
+        "  }\n"
+        "  \"sticker_kits\"\n"
+        "  {\n"
+        "    \"888\" { \"name\" \"ems_holo_test\" \"item_name\" \"EMS Holo\" \"item_rarity\" \"mythical\" \"sticker_material\" \"ems/holo_test\" }\n"
+        "  }\n"
+        "  \"music_definitions\"\n"
+        "  {\n"
+        "    \"42\" { \"name\" \"theverkkars_01\" \"loc_name\" \"EZ4ENCE\" \"image_inventory\" \"econ/music_kits/theverkkars_01\" }\n"
+        "  }\n"
+        "}\n";
+
+    assert(catalog.ParseItemsGameText(itemsGame));
+    const auto* ag = catalog.FindAgentByDefIndex(4726);
+    assert(ag != nullptr && ag->rarity == EconRarity::Ancient);
+
+    const auto* pk = catalog.FindPaintKit(555);
+    assert(pk != nullptr && pk->rarity == EconRarity::Legendary);
+
+    const auto* st = catalog.FindSticker(888);
+    assert(st != nullptr && st->rarity == EconRarity::Mythical);
+
+    const auto* mk = catalog.FindMusicKit(42);
+    assert(mk != nullptr && mk->internalName == "theverkkars_01" && mk->imageKey == "music_kits/theverkkars_01");
+
+    std::printf("[PASS] TestArmoryRarityAndMusicInternalName\n");
+}
+
 } // namespace
 
 int main()
@@ -383,6 +428,7 @@ int main()
     TestMapRulesWildcardMatching();
     TestEconSha256HashMatchesVcss();
     TestAgentNormalizationAndLegacyWeaponMatch();
+    TestArmoryRarityAndMusicInternalName();
     std::printf("All s2m_weaponskins core unit tests passed.\n");
     return 0;
 }

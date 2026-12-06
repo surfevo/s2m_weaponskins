@@ -94,15 +94,15 @@ void ConfigManager::LoadMainConfig(const std::string& dir)
             m_config.storage.timeout = st->GetInt("timeout", m_config.storage.timeout);
         }
 
-        if (const auto* studio = root->Get("studio"); studio && studio->IsObject())
+        const auto* armoryObj = root->Get("armory");
+        const auto* studio = (armoryObj && armoryObj->IsObject()) ? armoryObj : root->Get("studio");
+        if (studio && studio->IsObject())
         {
             m_config.studio.layoutName = studio->GetString("layout", m_config.studio.layoutName.c_str());
             m_config.studio.smartCloseOnDamage = studio->GetBool("smart_close_on_damage", m_config.studio.smartCloseOnDamage);
             m_config.studio.freezeWhileOpen = studio->GetBool("freeze_while_open", m_config.studio.freezeWhileOpen);
-            m_config.studio.enable3dPreview = studio->GetBool("enable_3d_preview", m_config.studio.enable3dPreview);
-            m_config.studio.cameraDistance = studio->GetFloat("camera_distance", m_config.studio.cameraDistance);
-            const std::string uiStr = ToLowerAscii(studio->GetString("default_ui_mode", "studio"));
-            m_config.studio.defaultUiMode = (uiStr == "html") ? UiMode::Html : UiMode::Studio;
+            const std::string uiStr = ToLowerAscii(studio->GetString("default_ui_mode", "panorama"));
+            m_config.studio.defaultUiMode = (uiStr == "html") ? UiMode::Html : UiMode::Panorama;
         }
 
         if (const auto* langs = root->Get("econ_languages"); langs && langs->IsArray() && langs->Count() > 0)

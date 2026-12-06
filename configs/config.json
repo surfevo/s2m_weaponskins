@@ -10,12 +10,10 @@
     "timeout": 30
   },
   "studio": {
-    "layout": "s2m_weaponskins/studio",
+    "layout": "s2m_weaponskins/armory",
     "smart_close_on_damage": true,
     "freeze_while_open": false,
-    "enable_3d_preview": true,
-    "camera_distance": 42.0,
-    "default_ui_mode": "studio"
+    "default_ui_mode": "panorama"
   },
   "econ_languages": ["turkish", "english"],
   "items_game_path": "scripts/items/items_game.txt",

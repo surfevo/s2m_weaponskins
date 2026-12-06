@@ -3,7 +3,6 @@
 #include "public_api/public_api.h"
 #include "skin_applier/skin_applier.h"
 #include "storage/storage_manager.h"
-#include "studio_3d/studio_3d.h"
 #include "ui_controller/ui_controller.h"
 
 #include <filesystem/ifilesystem.h>
@@ -35,7 +34,7 @@ public:
 
     const char* GetAuthor() override { return "Devrim"; }
     const char* GetName() override { return "S2M WeaponSkins"; }
-    const char* GetDescription() override { return "Native C++20 CS2 Weapon Skins, Real 3D Showcase Studio & Cosmetics"; }
+    const char* GetDescription() override { return "Native C++20 CS2 Weapon Skins, Modern Econ Armory HUD & Cosmetics"; }
     const char* GetVersion() override { return "2.0.0"; }
 
     void OnAllSource2ModPluginsLoaded() override;
@@ -55,7 +54,6 @@ private:
     EconCatalog m_catalog;
     StorageManager m_storage;
     SkinApplier m_applier;
-    Studio3D m_studio;
     UiController m_ui;
     PublicApiImpl m_publicApi;
 
@@ -144,17 +142,9 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
         &m_config,
         &m_catalog,
         &m_storage,
-        [this](const CEntityInstance* ent) { return m_studio.IsPreviewEntity(ent); },
+        {},
         modelCheck);
-    m_studio.Initialize(
-        &m_config,
-        &m_catalog,
-        &m_applier,
-        &m_storage,
-        [this](CCSPlayerController* p) { m_ui.CloseStudio(p); },
-        [this](CCSPlayerController* p) { m_ui.OnOrbitModeExited(p); },
-        modelCheck);
-    m_ui.Initialize(&m_config, &m_catalog, &m_storage, &m_applier, &m_studio);
+    m_ui.Initialize(&m_config, &m_catalog, &m_storage, &m_applier);
     m_publicApi.Initialize(&m_storage, &m_applier, &m_ui);
 
     RegisterPrecacheSystem();
@@ -229,7 +219,6 @@ bool S2MWeaponSkinsPlugin::Unload(char* error, size_t maxlen)
         m_gameSystemId = 0;
     }
     m_ui.Shutdown();
-    m_studio.Shutdown();
     m_applier.Shutdown();
     m_storage.Shutdown();
     m_precachedModels.clear();
@@ -292,7 +281,6 @@ void S2MWeaponSkinsPlugin::RegisterPrecacheSystem()
                 if (!precacheIfAvailable(path))
                     ++skipped;
             }
-            precacheIfAvailable("models/chicken/chicken.vmdl");
             if (skipped > 0)
                 SOURCE2MOD_LOG("Precache: %zu model yuklenmedi (VPK/diskte bulunamadi).\n", skipped);
         });
@@ -317,7 +305,6 @@ void S2MWeaponSkinsPlugin::OnLevelInit(const char*, const char*, const char*, co
 void S2MWeaponSkinsPlugin::OnLevelShutdown()
 {
     m_storage.SaveAllDirty();
-    m_studio.OnLevelShutdown();
     m_ui.OnLevelShutdown();
 }
 
@@ -333,7 +320,6 @@ void S2MWeaponSkinsPlugin::OnClientAuthorized(CPlayerSlot slot, uint64 uSteamId)
 HookReturn<void> S2MWeaponSkinsPlugin::OnClientDisconnect(ClientDisconnectContext& ctx, bool)
 {
     m_ui.OnClientDisconnect(ctx.slot);
-    m_studio.OnClientDisconnect(ctx.slot);
     if (ctx.xuid > 0)
     {
         if (auto* st = m_storage.GetPlayerState(ctx.xuid))

@@ -91,7 +91,7 @@ void StorageManager::CreateSchema()
         "active_profile_slot INT NOT NULL DEFAULT 1, "
         "hide_other_agents INT NOT NULL DEFAULT 0, "
         "shuffle_enabled INT NOT NULL DEFAULT 0, "
-        "ui_mode VARCHAR(16) NOT NULL DEFAULT 'studio', "
+        "ui_mode VARCHAR(16) NOT NULL DEFAULT 'panorama', "
         "updated_at BIGINT NOT NULL DEFAULT 0);"
     );
 
@@ -226,7 +226,7 @@ void StorageManager::LoadPlayerAsync(uint64_t steamId64, int slotIndex, UiMode d
              "FROM s2m_skins_players WHERE steamid64 = %llu;",
              static_cast<unsigned long long>(steamId64));
 
-    ExecRaw(sql, [this, steamId64, onLoaded](ISource2ModSQLQuery* q) {
+    ExecRaw(sql, [this, steamId64, defaultUiMode, onLoaded](ISource2ModSQLQuery* q) {
         auto* state = GetPlayerState(steamId64);
         if (!state) return;
 
@@ -245,18 +245,21 @@ void StorageManager::LoadPlayerAsync(uint64_t steamId64, int slotIndex, UiMode d
                 const char* mode = rs->GetString(3);
                 if (mode && std::string(mode) == "html")
                     state->preferredUiMode = UiMode::Html;
+                else
+                    state->preferredUiMode = UiMode::Panorama;
             }
         }
 
         if (!found)
         {
+            const char* defaultModeStr = (defaultUiMode == UiMode::Html) ? "html" : "panorama";
             char ins[320];
             const long long now = static_cast<long long>(std::time(nullptr));
             snprintf(ins, sizeof(ins),
                      "INSERT INTO s2m_skins_players "
                      "(steamid64, active_profile_slot, hide_other_agents, shuffle_enabled, ui_mode, updated_at) "
-                     "VALUES (%llu, 1, 0, 0, 'studio', %lld);",
-                     static_cast<unsigned long long>(steamId64), now);
+                     "VALUES (%llu, 1, 0, 0, '%s', %lld);",
+                     static_cast<unsigned long long>(steamId64), defaultModeStr, now);
             ExecRaw(ins);
         }
 
@@ -499,7 +502,7 @@ void StorageManager::SavePlayerAsync(uint64_t steamId64)
     state->dirty = false;
     Source2ModSQLTransaction txn;
     const long long now = static_cast<long long>(std::time(nullptr));
-    const char* uiModeStr = (state->preferredUiMode == UiMode::Html) ? "html" : "studio";
+    const char* uiModeStr = (state->preferredUiMode == UiMode::Html) ? "html" : "panorama";
 
     char playerSql[512];
     if (IsMySQL())

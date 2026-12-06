@@ -18,6 +18,7 @@ inline constexpr int kMaxProfiles = 5;
 
 enum class UiMode : uint8_t
 {
+    Panorama = 0,
     Studio = 0,
     Html = 1
 };
@@ -81,12 +82,12 @@ struct FavoriteEntry
 struct PlayerUiSession
 {
     bool open = false;
+    bool gridExpanded = false; // false=Vitrin+5-card Dock, true=15-card 5x3 Grid
     SkinCategory category = SkinCategory::Weapons;
     int drillLevel = 0;       // 0=base weapon/knife/glove picker (or flat list), 1=finishes for selected item
     int filterMode = 0;       // 0=all, 1=favorites, 2=held
-    int weaponGroupFilter = 0;// 0=all, 1=pistols, 2=smgs, 3=rifles, 4=snipers, 5=heavy
-    int agentTeamFilter = 0;  // 0=all, 1=T, 2=CT
-    int extrasSubTab = 0;     // 0=music, 1=pins, 2=patches, 3=graffiti
+    int rarityFilter = 0;     // 0=all, 1=covert/gold, 2=classified, 3=restricted, 4=milspec
+    int subTypeFilter = 0;    // context-sensitive: weapon group / knife model / glove model / agent team / sticker finish
     int editTeam = kTeamBoth; // 0=both, 2=T, 3=CT
     int page = 0;
     int selectedItemIdx = -1;
@@ -94,16 +95,9 @@ struct PlayerUiSession
     StudioInspectorTab inspectorTab = StudioInspectorTab::General;
     int activeStickerSlot = 0; // 0..4
     int activePatchSlot = 0;   // 0..4
-    bool uiHidden = false;
-    bool orbitMode = false;
-    bool firstPersonMode = false;
-    float previewYaw = 0.0f;
-    float previewPitch = 0.0f;
-    float previewDistance = 36.0f;
-    float previewShiftX = 0.0f;
-    bool previewFlipped = false;
+    int activeMusicTrack = -1; // -1=stopped, 0..4=preview track
 
-    // Working copy edited in the Studio before/during instant apply
+    // Working copy edited in the Armory before/during instant apply
     uint16_t editingDefIndex = 7;     // default AK-47
     uint16_t editingKnifeDef = 507;   // default Karambit
     uint16_t editingGloveDef = 5030;  // default Sport Gloves
@@ -122,7 +116,7 @@ struct PlayerSkinState
     std::vector<FavoriteEntry> favorites;
 
     bool shuffleEnabled = false;
-    UiMode preferredUiMode = UiMode::Studio;
+    UiMode preferredUiMode = UiMode::Panorama;
 
     std::array<bool, static_cast<size_t>(SkinCategory::Count)> categoryLocks{};
     std::unordered_map<uint16_t, WeaponSkinConfig> apiWeaponOverrides;
@@ -159,12 +153,10 @@ struct StorageConfig
 
 struct StudioConfig
 {
-    std::string layoutName = "s2m_weaponskins/studio";
+    std::string layoutName = "s2m_weaponskins/armory";
     bool smartCloseOnDamage = true;
     bool freezeWhileOpen = false;
-    bool enable3dPreview = true;
-    float cameraDistance = 42.0f;
-    UiMode defaultUiMode = UiMode::Studio;
+    UiMode defaultUiMode = UiMode::Panorama;
 };
 
 struct MapRule
