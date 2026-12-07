@@ -130,7 +130,7 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
     if (m_vpkFs)
     {
         std::vector<std::string> generatedIcons;
-        FileFindHandle_t findHandle = FILESYSTEM_INVALID_HANDLE;
+        FileFindHandle_t findHandle{ nullptr, FILESYSTEM_INVALID_FIND_HANDLE };
         const char* found = m_vpkFs->FindFirstEx("panorama/images/econ/default_generated/*_light_png.vtex_c", "GAME", &findHandle);
         while (found)
         {
@@ -138,7 +138,7 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
                 generatedIcons.emplace_back(found);
             found = m_vpkFs->FindNext(findHandle);
         }
-        if (findHandle != FILESYSTEM_INVALID_HANDLE)
+        if (findHandle.m_nFindDataIndex != FILESYSTEM_INVALID_FIND_HANDLE)
             m_vpkFs->FindClose(findHandle);
         if (!generatedIcons.empty())
             m_catalog.IndexDefaultGeneratedIcons(generatedIcons);
