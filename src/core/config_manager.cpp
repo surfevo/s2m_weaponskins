@@ -126,6 +126,7 @@ void ConfigManager::LoadMainConfig(const std::string& dir)
 
         m_config.itemsGamePath = root->GetString("items_game_path", m_config.itemsGamePath.c_str());
         m_config.itemsLocalizeDir = root->GetString("items_localize_dir", m_config.itemsLocalizeDir.c_str());
+        m_config.allowUnmatchedPaints = root->GetBool("allow_unmatched_paints", m_config.allowUnmatchedPaints);
         m_config.autoSaveIntervalSec = root->GetFloat("auto_save_interval_sec", m_config.autoSaveIntervalSec);
 
         if (const auto* perms = root->Get("permissions"); perms && perms->IsObject())

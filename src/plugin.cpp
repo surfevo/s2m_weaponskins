@@ -89,7 +89,7 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
         std::string rel(relPath);
         if (vpkFs)
         {
-            CUtlBuffer buf(0, 0, CUtlBuffer::TEXT_BUFFER);
+            CUtlBuffer buf(0, 0, 0);
             if (vpkFs->ReadFile(rel.c_str(), "GAME", buf) && buf.TellPut() > 0)
             {
                 const int size = buf.TellPut();
@@ -129,6 +129,20 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
 
     if (m_vpkFs)
     {
+        std::vector<std::string> generatedIcons;
+        FileFindHandle_t findHandle = FILESYSTEM_INVALID_HANDLE;
+        const char* found = m_vpkFs->FindFirstEx("panorama/images/econ/default_generated/*_light_png.vtex_c", "GAME", &findHandle);
+        while (found)
+        {
+            if (!m_vpkFs->FindIsDirectory(findHandle))
+                generatedIcons.emplace_back(found);
+            found = m_vpkFs->FindNext(findHandle);
+        }
+        if (findHandle != FILESYSTEM_INVALID_HANDLE)
+            m_vpkFs->FindClose(findHandle);
+        if (!generatedIcons.empty())
+            m_catalog.IndexDefaultGeneratedIcons(generatedIcons);
+
         m_catalog.ResolveModelPathsWithFs([this](std::string_view rel) {
             std::string s(rel);
             return m_vpkFs->FileExists(s.c_str(), "GAME");

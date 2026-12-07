@@ -184,6 +184,7 @@ struct PluginConfig
     std::vector<std::string> econLanguages = { "turkish", "english" };
     std::string itemsGamePath = "scripts/items/items_game.txt";
     std::string itemsLocalizeDir = "resource";
+    bool allowUnmatchedPaints = false;
     float autoSaveIntervalSec = 15.0f;
 
     std::array<std::string, static_cast<size_t>(SkinCategory::Count)> categoryPermissions{};

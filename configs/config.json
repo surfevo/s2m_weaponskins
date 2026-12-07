@@ -18,6 +18,7 @@
   "econ_languages": ["turkish", "english"],
   "items_game_path": "scripts/items/items_game.txt",
   "items_localize_dir": "resource",
+  "allow_unmatched_paints": false,
   "auto_save_interval_sec": 15.0,
   "permissions": {
     "weapons": "",

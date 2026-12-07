@@ -91,7 +91,7 @@ void TestEconCatalogVdfAndLocalization()
         "  }\n"
         "  \"sticker_kits\"\n"
         "  {\n"
-        "    \"777\" { \"name\" \"test_holo\" \"item_name\" \"#StickerKit_test_holo\" \"item_rarity\" \"immortal\" }\n"
+        "    \"777\" { \"name\" \"test_holo\" \"item_name\" \"#StickerKit_test_holo\" \"item_rarity\" \"immortal\" \"sticker_material\" \"test/test_holo\" }\n"
         "  }\n"
         "  \"keychain_definitions\"\n"
         "  {\n"
@@ -418,6 +418,93 @@ void TestArmoryRarityAndMusicInternalName()
     std::printf("[PASS] TestArmoryRarityAndMusicInternalName\n");
 }
 
+void TestTwoPassRarityGloveFilteringAndVpkIcons()
+{
+    EconCatalog catalog;
+    // paint_kits intentionally placed BEFORE paint_kits_rarity (matching live CS2 items_game.txt)
+    const std::string itemsGame =
+        "\"items_game\"\n"
+        "{\n"
+        "  \"prefabs\"\n"
+        "  {\n"
+        "    \"hands_base\" { \"prefab\" \"hands\" }\n"
+        "    \"hands_paintable_prefab\" { \"prefab\" \"hands_paintable\" }\n"
+        "  }\n"
+        "  \"items\"\n"
+        "  {\n"
+        "    \"16\" { \"name\" \"weapon_m4a1\" \"item_name\" \"M4A4\" }\n"
+        "    \"60\" { \"name\" \"weapon_m4a1_silencer\" \"item_name\" \"M4A1-S\" }\n"
+        "    \"507\" { \"name\" \"weapon_knife_karambit\" \"prefab\" \"melee_unusual\" \"item_name\" \"Karambit\" }\n"
+        "    \"5028\" { \"name\" \"t_gloves\" \"prefab\" \"hands\" \"baseitem\" \"1\" \"item_name\" \"Default T Gloves\" }\n"
+        "    \"5029\" { \"name\" \"ct_gloves\" \"prefab\" \"hands\" \"baseitem\" \"1\" \"item_name\" \"Default CT Gloves\" }\n"
+        "    \"4725\" { \"name\" \"studded_brokenfang_gloves\" \"prefab\" \"hands_paintable\" \"item_name\" \"Broken Fang Gloves\" }\n"
+        "    \"5030\" { \"name\" \"sporty_gloves\" \"prefab\" \"hands_paintable\" \"item_name\" \"Sport Gloves\" }\n"
+        "    \"896\" { \"name\" \"collectible_pin_inferno2\" \"prefab\" \"attendance_pin\" \"item_name\" \"Inferno 2 Pin\" \"image_inventory\" \"econ/status_icons/collectible_pin_inferno2\" }\n"
+        "  }\n"
+        "  \"paint_kits\"\n"
+        "  {\n"
+        "    \"44\" { \"name\" \"aq_oiled\" \"description_tag\" \"Case Hardened\" }\n"
+        "    \"9991\" { \"name\" \"internal_unreleased_kit\" \"description_tag\" \"#Unreleased_Tag\" }\n"
+        "    \"10037\" { \"name\" \"sporty_light_blue\" \"description_tag\" \"Pandora Box\" }\n"
+        "    \"10073\" { \"name\" \"operation10_floral\" \"description_tag\" \"Jade\" }\n"
+        "  }\n"
+        "  \"paint_kits_rarity\"\n"
+        "  {\n"
+        "    \"aq_oiled\" \"legendary\"\n"
+        "    \"sporty_light_blue\" \"immortal\"\n"
+        "    \"operation10_floral\" \"immortal\"\n"
+        "  }\n"
+        "  \"sticker_kits\"\n"
+        "  {\n"
+        "    \"1\" { \"name\" \"no_mat_entry\" \"item_name\" \"Broken Sticker\" }\n"
+        "    \"2\" { \"name\" \"valid_sticker\" \"item_name\" \"Valid Sticker\" \"sticker_material\" \"ems/valid\" }\n"
+        "  }\n"
+        "}\n";
+
+    assert(catalog.ParseItemsGameText(itemsGame));
+
+    // Unreleased paint kit without rarity must be filtered out
+    assert(catalog.FindPaintKit(9991) == nullptr);
+    const auto* ch = catalog.FindPaintKit(44);
+    assert(ch != nullptr && ch->rarity == EconRarity::Legendary);
+
+    // Default t_gloves / ct_gloves must be excluded, Broken Fang (4725) must be included
+    assert(catalog.FindWeaponByDefIndex(5028) == nullptr);
+    assert(catalog.FindWeaponByDefIndex(5029) == nullptr);
+    assert(catalog.FindWeaponByDefIndex(4725) != nullptr);
+    assert(catalog.FindWeaponByDefIndex(5030) != nullptr);
+
+    // Empty-material stickers must be skipped
+    assert(catalog.Stickers().size() == 1 && catalog.Stickers()[0].id == 2);
+
+    // Pin lookup must work via FindPinByDefIndex
+    const auto* pin = catalog.FindPinByDefIndex(896);
+    assert(pin != nullptr && pin->displayName == "Inferno 2 Pin");
+
+    // VPK default_generated longest-prefix matching + strict compatibility
+    catalog.IndexDefaultGeneratedIcons({
+        "panorama/images/econ/default_generated/weapon_m4a1_silencer_aq_oiled_light_png.vtex_c",
+        "panorama/images/econ/default_generated/sporty_gloves_sporty_light_blue_light_png.vtex_c",
+        "panorama/images/econ/default_generated/studded_brokenfang_gloves_operation10_floral_light_png.vtex_c"
+    });
+
+    const auto m4a1sPaints = catalog.GetPaintsForWeapon(60, false);
+    assert(m4a1sPaints.size() == 1 && m4a1sPaints[0]->id == 44);
+    assert(catalog.GetPaintsForWeapon(16, false).empty());
+    assert(catalog.GetPaintsForWeapon(5030, false).size() == 1 && catalog.GetPaintsForWeapon(5030, false)[0]->id == 10037);
+    assert(catalog.GetPaintsForWeapon(4725, false).size() == 1 && catalog.GetPaintsForWeapon(4725, false)[0]->id == 10073);
+
+    // Even with fallback enabled, glove paintkits (>= 10000) never leak to weapons and weapon kits never leak to gloves
+    const auto m4a4Fallback = catalog.GetPaintsForWeapon(16, true);
+    for (const auto* pk : m4a4Fallback)
+        assert(pk->id < 10000);
+
+    // Glove base preview (paint=0) must never return an empty class
+    assert(!catalog.GetWeaponSkinIconClass(5030, 0).empty());
+
+    std::printf("[PASS] TestTwoPassRarityGloveFilteringAndVpkIcons\n");
+}
+
 } // namespace
 
 int main()
@@ -429,6 +516,7 @@ int main()
     TestEconSha256HashMatchesVcss();
     TestAgentNormalizationAndLegacyWeaponMatch();
     TestArmoryRarityAndMusicInternalName();
+    TestTwoPassRarityGloveFilteringAndVpkIcons();
     std::printf("All s2m_weaponskins core unit tests passed.\n");
     return 0;
 }

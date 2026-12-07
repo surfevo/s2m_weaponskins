@@ -223,7 +223,7 @@ std::string DeferImageIcon(const std::string& imageKey)
     return imageKey.empty() ? std::string() : "@k:" + imageKey;
 }
 
-std::string ResolveIconClass(const EconCatalog* catalog, const std::string& spec)
+std::string ResolveIconClass(const EconCatalog* catalog, const std::string& spec, bool allowSyntheticFallback)
 {
     if (spec.size() < 3 || spec[0] != '@')
         return spec;
@@ -234,7 +234,7 @@ std::string ResolveIconClass(const EconCatalog* catalog, const std::string& spec
         char* end = nullptr;
         const unsigned long def = std::strtoul(spec.c_str() + 3, &end, 10);
         const long paint = (end && *end == ':') ? std::strtol(end + 1, nullptr, 10) : 0;
-        return catalog->GetWeaponSkinIconClass(static_cast<uint16_t>(def), static_cast<int32_t>(paint));
+        return catalog->GetWeaponSkinIconClass(static_cast<uint16_t>(def), static_cast<int32_t>(paint), allowSyntheticFallback);
     }
     return {};
 }
@@ -1117,7 +1117,8 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             });
         }
 
-        for (const auto* pk : m_catalog->GetPaintsForWeapon(defIdx))
+        const bool allowUnmatched = m_config && m_config->Config().allowUnmatchedPaints;
+        for (const auto* pk : m_catalog->GetPaintsForWeapon(defIdx, allowUnmatched))
         {
             const std::string key = std::to_string(defIdx) + ":" + std::to_string(pk->id);
             const bool fav = IsFavorite(state, "weapon", key);
@@ -1175,7 +1176,8 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
                 false, true, ex.knifeDef == kDefIdx && ex.knifePaint == 0, false
             });
         }
-        for (const auto* pk : m_catalog->GetPaintsForWeapon(kDefIdx))
+        const bool allowUnmatched = m_config && m_config->Config().allowUnmatchedPaints;
+        for (const auto* pk : m_catalog->GetPaintsForWeapon(kDefIdx, allowUnmatched))
         {
             const std::string key = std::to_string(kDefIdx) + ":" + std::to_string(pk->id);
             const bool fav = IsFavorite(state, "knife", key);
@@ -1226,7 +1228,8 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
         const uint16_t gDefIdx = state.ui.editingGloveDef > 0 ? state.ui.editingGloveDef : 5030;
         const auto* gDef = m_catalog->FindWeaponByDefIndex(gDefIdx);
         const std::string gName = gDef ? gDef->displayName : "Eldiven";
-        for (const auto* pk : m_catalog->GetPaintsForWeapon(gDefIdx))
+        const bool allowUnmatched = m_config && m_config->Config().allowUnmatchedPaints;
+        for (const auto* pk : m_catalog->GetPaintsForWeapon(gDefIdx, allowUnmatched))
         {
             const std::string key = std::to_string(gDefIdx) + ":" + std::to_string(pk->id);
             const bool fav = IsFavorite(state, "glove", key);
@@ -1488,7 +1491,7 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             heroTitle = (kd ? kd->displayName : "Bicak") + (pk ? (" | " + pk->displayName) : " | Vanilla");
             heroSub = "Bicak";
             heroRarity = pk ? pk->rarity : EconRarity::Immortal;
-            heroIcon = m_catalog->GetWeaponSkinIconClass(kDef, state.ui.draftExtras.knifePaint);
+            heroIcon = m_catalog->GetWeaponSkinIconClass(kDef, state.ui.draftExtras.knifePaint, m_config && m_config->Config().allowUnmatchedPaints);
             heroStatTrak = state.ui.draftExtras.knifeStatTrak;
             heroNameTag = state.ui.draftExtras.knifeNameTag;
             char mbuf[64];
@@ -1504,7 +1507,7 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             heroTitle = (gd ? gd->displayName : "Eldiven") + (pk ? (" | " + pk->displayName) : "");
             heroSub = "Eldiven";
             heroRarity = pk ? pk->rarity : EconRarity::Immortal;
-            heroIcon = m_catalog->GetWeaponSkinIconClass(gDef, state.ui.draftExtras.glovePaint);
+            heroIcon = m_catalog->GetWeaponSkinIconClass(gDef, state.ui.draftExtras.glovePaint, m_config && m_config->Config().allowUnmatchedPaints);
             char mbuf[64];
             std::snprintf(mbuf, sizeof(mbuf), "FLOAT %.4f (%s)  |  SEED %d", state.ui.draftExtras.gloveWear, WearTierLabel(state.ui.draftExtras.gloveWear), state.ui.draftExtras.gloveSeed);
             heroMetaLine = mbuf;
@@ -1532,7 +1535,7 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
         }
         else if (cat == SkinCategory::Pins)
         {
-            const auto* pin = m_catalog->FindWeaponByDefIndex(static_cast<uint16_t>(state.ui.draftExtras.pinId));
+            const auto* pin = m_catalog->FindPinByDefIndex(static_cast<uint16_t>(state.ui.draftExtras.pinId));
             heroTitle = pin ? pin->displayName : "Rozet Secilmedi";
             heroSub = "Koleksiyon Rozeti";
             heroRarity = pin ? pin->rarity : EconRarity::Common;
@@ -1592,7 +1595,7 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             heroTitle = (wd ? wd->displayName : "Silah") + (pk ? (" | " + pk->displayName) : " | Varsayilan");
             heroSub = wd ? wd->weaponGroup : "Silah";
             heroRarity = pk ? pk->rarity : EconRarity::Common;
-            heroIcon = m_catalog->GetWeaponSkinIconClass(state.ui.editingDefIndex, state.ui.draftWeapon.paintKit);
+            heroIcon = m_catalog->GetWeaponSkinIconClass(state.ui.editingDefIndex, state.ui.draftWeapon.paintKit, m_config && m_config->Config().allowUnmatchedPaints);
             heroStatTrak = state.ui.draftWeapon.statTrakEnabled;
             heroNameTag = state.ui.draftWeapon.nameTag;
             char mbuf[64];
@@ -2064,7 +2067,8 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             SetHudVar(hs, lay, wLbl, "text", e.title.c_str(), player);
             SetHudVar(hs, lay, sLbl, "text", e.subtitle.c_str(), player);
             SetHudVar(hs, lay, tagLbl, "text", e.tagText.c_str(), player);
-            ApplyIconClass(hs, lay, iconId, hs.lastCardIconClass[i], ResolveIconClass(m_catalog, e.iconClass), player);
+            ApplyIconClass(hs, lay, iconId, hs.lastCardIconClass[i],
+                       ResolveIconClass(m_catalog, e.iconClass, m_config && m_config->Config().allowUnmatchedPaints), player);
         }
         else
         {

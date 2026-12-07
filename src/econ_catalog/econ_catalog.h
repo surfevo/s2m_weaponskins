@@ -136,6 +136,7 @@ public:
     const CatalogWeaponDef* FindWeaponByDesignerName(std::string_view name) const;
     const CatalogWeaponDef* FindAgentByModel(std::string_view modelPath) const;
     const CatalogWeaponDef* FindAgentByDefIndex(uint16_t defIndex) const;
+    const CatalogWeaponDef* FindPinByDefIndex(uint16_t defIndex) const;
     const CatalogPaintKit* FindPaintKit(int32_t id) const;
     const CatalogSticker* FindSticker(uint32_t id) const;
     const CatalogCharm* FindCharm(uint32_t id) const;
@@ -143,12 +144,13 @@ public:
     const CatalogMusicKit* FindMusicKit(uint16_t id) const;
     const CustomWorkshopModel* FindWorkshopModel(std::string_view id) const;
 
-    std::vector<const CatalogPaintKit*> GetPaintsForWeapon(uint16_t defIndex, bool includeAllFallback = true) const;
+    std::vector<const CatalogPaintKit*> GetPaintsForWeapon(uint16_t defIndex, bool includeAllFallback = false) const;
+    void IndexDefaultGeneratedIcons(const std::vector<std::string>& relPaths);
     std::vector<std::string> GetAllWorkshopModelPaths() const;
     std::vector<std::string> GetAllPrecacheModelPaths() const;
 
     std::string GetBaseWeaponIconClass(uint16_t defIndex) const;
-    std::string GetWeaponSkinIconClass(uint16_t defIndex, int32_t paintKit) const;
+    std::string GetWeaponSkinIconClass(uint16_t defIndex, int32_t paintKit, bool allowSyntheticFallback = false) const;
     std::string ResolveToken(std::string_view token, std::string_view preferredLang = "turkish") const;
 
     static std::string DecodeFileBytesToUtf8(const std::string& rawBytes);

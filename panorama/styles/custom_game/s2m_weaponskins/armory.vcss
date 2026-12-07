@@ -39,7 +39,7 @@
     width: 14px;
     height: 14px;
     vertical-align: center;
-    background-size: contains;
+    background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
     wash-color: #94a3b8;
@@ -538,6 +538,7 @@
     border-radius: 6px;
     border: 1px solid #1e2736;
     background-color: #0c1118cc;
+    overflow: clip;
 }
 
 .hero-stage.r-covert     { border: 1px solid #eb4b4b55; }
@@ -564,7 +565,8 @@
     height: 82%;
     horizontal-align: center;
     vertical-align: center;
-    background-size: contains;
+    overflow: clip;
+    background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
 }
@@ -623,7 +625,7 @@
     height: 40px;
     horizontal-align: center;
     margin-top: 3px;
-    background-size: contains;
+    background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
 }
@@ -817,7 +819,7 @@
     background-color: #080b10ff;
     border: 1px solid #263142;
     border-radius: 4px;
-    background-size: contains;
+    background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
     margin-right: 8px;
@@ -893,7 +895,7 @@
     width: 36px;
     height: 36px;
     horizontal-align: center;
-    background-size: contains;
+    background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
 }
@@ -1151,6 +1153,7 @@
     border-radius: 5px;
     padding: 8px 10px 6px 10px;
     margin: 0px 10px 10px 0px;
+    overflow: clip;
     visibility: collapse;
 }
 
@@ -1206,7 +1209,8 @@
 .card-icon {
     width: 100%;
     height: fill-parent-flow(1.0);
-    background-size: contains;
+    overflow: clip;
+    background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
     margin: 4px 0px;
