@@ -89,7 +89,7 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
         std::string rel(relPath);
         if (vpkFs)
         {
-            CUtlBuffer buf(0, 0, 0);
+            CUtlBuffer buf(0, 0, CUtlBuffer::BF_NONE);
             if (vpkFs->ReadFile(rel.c_str(), "GAME", buf) && buf.TellPut() > 0)
             {
                 const int size = buf.TellPut();
