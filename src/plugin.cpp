@@ -179,9 +179,9 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
             TIMER_FLAG_REPEAT);
     }
 
-    if (late && GetGlobalVars())
+    if (CGlobalVars* gv = (late && g_pSource2ModAPI) ? g_pSource2ModAPI->GetGlobalVars() : nullptr)
     {
-        for (int i = 0; i < GetGlobalVars()->maxClients; ++i)
+        for (int i = 0; i < gv->maxClients; ++i)
         {
             if (auto* p = CCSPlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
             {

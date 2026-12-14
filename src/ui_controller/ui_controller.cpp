@@ -314,10 +314,11 @@ void UiController::PrewarmPlayerHuds()
 
     if (!m_config || m_config->Config().studio.defaultUiMode != UiMode::Panorama)
         return;
-    if (!g_pSource2ModEntities || !g_pSource2ModEntities->GetGameRules() || !GetGlobalVars())
+    CGlobalVars* gv = g_pSource2ModAPI ? g_pSource2ModAPI->GetGlobalVars() : nullptr;
+    if (!g_pSource2ModEntities || !g_pSource2ModEntities->GetGameRules() || !gv)
         return;
 
-    const int maxClients = std::min<int>(static_cast<int>(GetGlobalVars()->maxClients), 64);
+    const int maxClients = std::min<int>(static_cast<int>(gv->maxClients), 64);
     for (int i = 0; i < maxClients; ++i)
     {
         if (m_playerHuds[i].layout.Get())
@@ -3517,9 +3518,9 @@ void UiController::CmdAdminReload(const Source2ModCommandContext& ctx, const Sou
     const std::string arg = args.Arg(1);
     if (arg == "all")
     {
-        if (GetGlobalVars())
+        if (CGlobalVars* gv = g_pSource2ModAPI ? g_pSource2ModAPI->GetGlobalVars() : nullptr)
         {
-            for (int i = 0; i < GetGlobalVars()->maxClients; ++i)
+            for (int i = 0; i < gv->maxClients; ++i)
             {
                 if (auto* p = CCSPlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
                 {

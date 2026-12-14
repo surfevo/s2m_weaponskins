@@ -442,7 +442,10 @@ void SkinApplier::ApplyForPlayerWeapon(CCSPlayerController* player, CBasePlayerW
 
     WeaponSkinConfig filtered = *cfg;
     if (!m_config->HasCategoryPermission(player, SkinCategory::Stickers))
-        std::memset(filtered.stickers, 0, sizeof(filtered.stickers));
+    {
+        for (auto& st : filtered.stickers)
+            st = {};
+    }
     if (!m_config->HasCategoryPermission(player, SkinCategory::Charms))
         filtered.charm = {};
     if (!m_config->HasCategoryPermission(player, SkinCategory::StatTrak))
