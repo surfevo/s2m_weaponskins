@@ -83,6 +83,7 @@ struct PlayerUiSession
 {
     bool open = false;
     bool gridExpanded = false; // false=Vitrin+5-card Dock, true=15-card 5x3 Grid
+    bool fullCatalog = false;  // false=weapon's standard skins, true=all paintkits unrestricted
     SkinCategory category = SkinCategory::Weapons;
     int drillLevel = 0;       // 0=base weapon/knife/glove picker (or flat list), 1=finishes for selected item
     int filterMode = 0;       // 0=all, 1=favorites, 2=held

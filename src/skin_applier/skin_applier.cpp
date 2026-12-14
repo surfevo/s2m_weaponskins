@@ -39,7 +39,9 @@ uint32_t AccountIdFromSteam64(uint64_t steamId64)
 uint64_t NextRandomItemId()
 {
     static thread_local std::mt19937_64 rng{ std::random_device{}() };
-    std::uniform_int_distribution<uint64_t> dist(1ULL, static_cast<uint64_t>(std::numeric_limits<int64_t>::max()));
+    // Ensure m_iItemIDHigh is always >= 0x10000 so the CS2 client treats this as a custom server item
+    constexpr uint64_t kMinItemId = (0x10000ULL << 32) | 1ULL;
+    std::uniform_int_distribution<uint64_t> dist(kMinItemId, static_cast<uint64_t>(std::numeric_limits<int64_t>::max()));
     return dist(rng);
 }
 
@@ -234,13 +236,14 @@ void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ,
         item.m_iItemDefinitionIndex.NetworkStateChanged();
     }
 
+    const bool isKnife = IsKnifeDef(cfg.defIndex > 0 ? cfg.defIndex : item.m_iItemDefinitionIndex());
     const uint64_t itemId = NextRandomItemId();
     item.m_iItemID = itemId;
     item.m_iItemIDLow = static_cast<uint32_t>(itemId & 0xFFFFFFFFULL);
     item.m_iItemIDHigh = static_cast<uint32_t>(itemId >> 32);
     item.m_iAccountID = accountId;
     item.m_bInitialized = true;
-    item.m_iEntityQuality = cfg.statTrakEnabled ? 9 : 4;
+    item.m_iEntityQuality = cfg.statTrakEnabled ? 9 : (isKnife ? 3 : 4);
 
     econ->m_OriginalOwnerXuidLow = static_cast<uint32_t>(steamId64 & 0xFFFFFFFFULL);
     econ->m_OriginalOwnerXuidHigh = static_cast<uint32_t>(steamId64 >> 32);
@@ -255,15 +258,17 @@ void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ,
     };
 
     const float clampedWear = std::clamp(cfg.wear, 0.0001f, 1.0f);
-    if (cfg.paintKit > 0)
+    const int32_t clampedSeed = std::clamp(cfg.seed, 0, 1000);
+    const int32_t validPaint = (cfg.paintKit > 0 && cfg.paintKit < 10000) ? cfg.paintKit : 0;
+    if (validPaint > 0)
     {
-        econ->m_nFallbackPaintKit = cfg.paintKit;
-        econ->m_nFallbackSeed = cfg.seed;
+        econ->m_nFallbackPaintKit = validPaint;
+        econ->m_nFallbackSeed = clampedSeed;
         econ->m_flFallbackWear = clampedWear;
-        econ->m_nFallbackStatTrak = cfg.statTrakEnabled ? cfg.statTrakKills : -1;
+        econ->m_nFallbackStatTrak = cfg.statTrakEnabled ? std::max(0, cfg.statTrakKills) : -1;
 
-        setAttr("set item texture prefab", static_cast<float>(cfg.paintKit));
-        setAttr("set item texture seed", static_cast<float>(cfg.seed));
+        setAttr("set item texture prefab", static_cast<float>(validPaint));
+        setAttr("set item texture seed", static_cast<float>(clampedSeed));
         setAttr("set item texture wear", clampedWear);
     }
     else
@@ -271,7 +276,7 @@ void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ,
         econ->m_nFallbackPaintKit = 0;
         econ->m_nFallbackSeed = 0;
         econ->m_flFallbackWear = 0.001f;
-        econ->m_nFallbackStatTrak = cfg.statTrakEnabled ? cfg.statTrakKills : -1;
+        econ->m_nFallbackStatTrak = cfg.statTrakEnabled ? std::max(0, cfg.statTrakKills) : -1;
     }
 
     if (cfg.statTrakEnabled)
@@ -340,8 +345,10 @@ void SkinApplier::ApplyAttributesToEconEntity(CEconEntity* econ,
     econ->m_flFallbackWear.NetworkStateChanged();
     econ->m_nFallbackStatTrak.NetworkStateChanged();
 
-    if (cfg.paintKit > 0 || useLegacyModel)
-        econ->SetBodyGroupByName("body", useLegacyModel ? 1 : 0);
+    // Knives do not use the gun legacy UV bodygroup (setting body=1 breaks knife models when
+    // applying legacy weapon paintkits like Asiimov onto a Karambit).
+    if (!isKnife)
+        econ->SetBodyGroupByName("body", (validPaint > 0 && useLegacyModel) ? 1 : 0);
 }
 
 bool SkinApplier::ApplyWeaponSkin(CCSPlayerController* player, CBasePlayerWeapon* weapon, const WeaponSkinConfig& cfg)
@@ -351,8 +358,9 @@ bool SkinApplier::ApplyWeaponSkin(CCSPlayerController* player, CBasePlayerWeapon
 
     const uint64_t steamId = player->GetSteamID();
     const uint32_t accountId = AccountIdFromSteam64(steamId);
+    const uint16_t effectiveDef = cfg.defIndex > 0 ? cfg.defIndex : weapon->m_AttributeManager().m_Item().m_iItemDefinitionIndex();
     bool useLegacy = false;
-    if (cfg.paintKit > 0 && m_catalog)
+    if (cfg.paintKit > 0 && !IsKnifeDef(effectiveDef) && m_catalog)
     {
         if (const auto* pk = m_catalog->FindPaintKit(cfg.paintKit))
             useLegacy = pk->useLegacyModel;
@@ -401,7 +409,7 @@ void SkinApplier::ApplyForPlayerWeapon(CCSPlayerController* player, CBasePlayerW
         }
 
         const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
-        if (ex.knifeDef != 0 || ex.knifePaint > 0 || ex.customKnifeModelId[0] != '\0')
+        if (ex.knifeDef != 0 || ex.knifePaint > 0 || ex.knifeStatTrak || ex.knifeNameTag[0] != '\0' || ex.customKnifeModelId[0] != '\0')
         {
             WeaponSkinConfig knifeCfg;
             knifeCfg.defIndex = ex.knifeDef > 0 ? ex.knifeDef : defIndex;
@@ -463,10 +471,6 @@ bool SkinApplier::RegiveWeapon(CCSPlayerController* player, uint16_t targetDefIn
     if (!ws || !is)
         return false;
 
-    const auto* wDef = m_catalog->FindWeaponByDefIndex(targetDefIndex);
-    if (!wDef || wDef->designerName.empty())
-        return false;
-
     CBasePlayerWeapon* found = nullptr;
     auto& myWeapons = ws->m_hMyWeapons();
     for (int i = 0; i < myWeapons.Count(); ++i)
@@ -482,12 +486,20 @@ bool SkinApplier::RegiveWeapon(CCSPlayerController* player, uint16_t targetDefIn
     if (!found)
         return false;
 
+    std::string giveName;
+    if (const auto* wDef = m_catalog->FindWeaponByDefIndex(targetDefIndex); wDef && !wDef->designerName.empty())
+        giveName = wDef->designerName;
+    else if (const char* cls = found->GetClassname(); cls && *cls)
+        giveName = cls;
+    if (giveName.empty())
+        return false;
+
     const int32_t clip1 = found->m_iClip1();
     const int32_t reserve0 = found->m_pReserveAmmo() ? found->m_pReserveAmmo()[0] : 0;
     const bool wasActive = (ws->m_hActiveWeapon().Get() == found);
 
     ws->Destroy(found);
-    CBasePlayerWeapon* newWeapon = is->GiveNamedItem(wDef->designerName.c_str());
+    CBasePlayerWeapon* newWeapon = is->GiveNamedItem(giveName.c_str());
     if (!newWeapon)
         return false;
 
@@ -495,8 +507,12 @@ bool SkinApplier::RegiveWeapon(CCSPlayerController* player, uint16_t targetDefIn
         m_regivingIndices.insert(newWeapon->GetEntityIndex().Get());
 
     newWeapon->m_iClip1 = clip1;
+    newWeapon->m_iClip1.NetworkStateChanged();
     if (newWeapon->m_pReserveAmmo())
+    {
         newWeapon->m_pReserveAmmo()[0] = reserve0;
+        newWeapon->m_pReserveAmmo.NetworkStateChanged();
+    }
 
     ApplyForPlayerWeapon(player, newWeapon);
     if (wasActive)
@@ -580,8 +596,9 @@ void SkinApplier::ApplyKnife(CCSPlayerController* player, bool switchToKnife)
     const int team = NormalizeCsTeam(player->GetTeam());
     const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
     const uint16_t curDef = existingKnife->m_AttributeManager().m_Item().m_iItemDefinitionIndex();
-    const bool hasCustom = (ex.knifeDef != 0 || ex.knifePaint > 0 || ex.customKnifeModelId[0] != '\0');
-    if (!hasCustom && (curDef == 42 || curDef == 59) && existingKnife->m_nFallbackPaintKit() == 0)
+    const bool hasCustom = (ex.knifeDef != 0 || ex.knifePaint > 0 || ex.knifeStatTrak || ex.knifeNameTag[0] != '\0' || ex.customKnifeModelId[0] != '\0');
+    if (!hasCustom && (curDef == 42 || curDef == 59) && existingKnife->m_nFallbackPaintKit() == 0 &&
+        existingKnife->m_nFallbackStatTrak() < 0 && existingKnife->m_AttributeManager().m_Item().m_szCustomName()[0] == '\0')
         return;
 
     const bool wasActive = (ws->m_hActiveWeapon().Get() == existingKnife);
@@ -596,11 +613,7 @@ void SkinApplier::ApplyKnife(CCSPlayerController* player, bool switchToKnife)
         m_regivingIndices.insert(newKnife->GetEntityIndex().Get());
 
     if (hasCustom)
-    {
-        if (ex.knifeDef >= 500)
-            newKnife->AcceptInput("ChangeSubclass", nullptr, nullptr, std::to_string(ex.knifeDef).c_str());
         ApplyForPlayerWeapon(player, newKnife);
-    }
 
     if (wasActive || switchToKnife)
         ws->SelectItem(newKnife);
@@ -626,7 +639,7 @@ void SkinApplier::ApplyGloves(CCSPlayerController* player, bool forceReset)
 
     const int team = NormalizeCsTeam(player->GetTeam());
     const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
-    const bool equipped = (ex.gloveDef > 0 && ex.glovePaint > 0);
+    const bool equipped = (ex.gloveDef > 0 && ex.glovePaint >= 10000);
 
     CEconItemView& gloves = pawn->m_EconGloves();
     if (!equipped && !forceReset && !gloves.m_bInitialized())
@@ -1030,7 +1043,8 @@ Action SkinApplier::OnPlayerDeathPre(IGameEvent* event, bool post, bool& dontBro
     if (!event || !m_storage || !m_catalog) return Action::Ignore;
 
     auto* attacker = reinterpret_cast<CCSPlayerController*>(event->GetPlayerController("attacker"));
-    if (!attacker || attacker->IsBot()) return Action::Ignore;
+    auto* victim = reinterpret_cast<CCSPlayerController*>(event->GetPlayerController("userid"));
+    if (!attacker || attacker->IsBot() || attacker == victim) return Action::Ignore;
 
     auto* state = m_storage->GetPlayerState(attacker->GetSteamID());
     if (!state) return Action::Ignore;
@@ -1041,6 +1055,7 @@ Action SkinApplier::OnPlayerDeathPre(IGameEvent* event, bool post, bool& dontBro
     const int team = NormalizeCsTeam(attacker->GetTeam());
     if (std::strstr(weaponName, "knife") || std::strcmp(weaponName, "bayonet") == 0)
     {
+        bool modifiedEvent = false;
         const auto& ex = state->ActiveProfile().ExtrasForTeam(team);
         if (ex.knifeDef > 0)
         {
@@ -1050,14 +1065,17 @@ Action SkinApplier::OnPlayerDeathPre(IGameEvent* event, bool post, bool& dontBro
                 if (shortName.rfind("weapon_", 0) == 0)
                     shortName.erase(0, 7);
                 event->SetString("weapon", shortName.c_str());
+                modifiedEvent = true;
             }
         }
         if (ex.knifeStatTrak)
         {
             state->ActiveProfile().ExtrasForTeam(team).knifeStatTrakKills++;
             state->dirty = true;
-            return Action::Override;
+            modifiedEvent = true;
         }
+        if (modifiedEvent)
+            return Action::Override;
     }
     else
     {

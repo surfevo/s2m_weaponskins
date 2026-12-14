@@ -101,6 +101,33 @@ bool IsKnifeDef(uint16_t def)
     return def == 42 || def == 59 || (def >= 500 && def < 5000);
 }
 
+int ResolveEditTeam(CCSPlayerController* player, const PlayerSkinState& state)
+{
+    if (state.ui.editTeam == kTeamT) return kTeamT;
+    if (state.ui.editTeam == kTeamCT) return kTeamCT;
+    if (player && static_cast<int>(player->GetTeam()) == kTeamCT)
+        return kTeamCT;
+    return kTeamT;
+}
+
+std::string MakeFavoriteKey(uint16_t defIndex, int32_t paintKit)
+{
+    return (paintKit > 0)
+               ? (std::to_string(defIndex) + ":" + std::to_string(paintKit))
+               : std::to_string(defIndex);
+}
+
+bool HasAnyWeaponFavorite(const PlayerSkinState& st, uint16_t defIndex)
+{
+    const std::string prefix = std::to_string(defIndex) + ":";
+    for (const auto& f : st.favorites)
+    {
+        if (f.itemType == "weapon" && f.itemKey.rfind(prefix, 0) == 0)
+            return true;
+    }
+    return false;
+}
+
 uint16_t GetHeldWeaponDefIndex(CCSPlayerController* player)
 {
     if (!player) return 0;
@@ -842,6 +869,7 @@ bool UiController::OpenStudio(CCSPlayerController* player, SkinCategory cat)
     state.ui.selectedItemIdx = -1;
     state.ui.rarityFilter = 0;
     state.ui.subTypeFilter = 0;
+    state.ui.fullCatalog = false;
     state.ui.activeMusicTrack = -1;
 
     const uint16_t heldDef = GetHeldWeaponDefIndex(player);
@@ -860,11 +888,15 @@ bool UiController::OpenStudio(CCSPlayerController* player, SkinCategory cat)
     }
     else if (cat == SkinCategory::Stickers)
     {
+        if (IsCatalogWeaponDef(heldDef))
+            state.ui.editingDefIndex = heldDef;
         state.ui.inspectorTab = StudioInspectorTab::Stickers;
         state.ui.drillLevel = 0;
     }
     else if (cat == SkinCategory::Charms)
     {
+        if (IsCatalogWeaponDef(heldDef))
+            state.ui.editingDefIndex = heldDef;
         state.ui.inspectorTab = StudioInspectorTab::Charm;
         state.ui.drillLevel = 0;
     }
@@ -951,8 +983,7 @@ HookReturn<std::int64_t> UiController::OnTakeDamage(TakeDamageContext& ctx, bool
 
 void UiController::LoadDraftFromProfile(CCSPlayerController* player, PlayerSkinState& state)
 {
-    (void)player;
-    const int team = (state.ui.editTeam == kTeamCT) ? kTeamCT : kTeamT;
+    const int team = ResolveEditTeam(player, state);
     const auto& prof = state.ActiveProfile();
     state.ui.draftExtras = prof.ExtrasForTeam(team);
     if (state.ui.draftExtras.knifeDef > 0)
@@ -975,16 +1006,52 @@ void UiController::LoadDraftFromProfile(CCSPlayerController* player, PlayerSkinS
 
 void UiController::ApplyDraftToProfile(CCSPlayerController* player, PlayerSkinState& state)
 {
+    if (m_config && player)
+    {
+        const char* mapRaw = g_pSource2ModMaps ? g_pSource2ModMaps->GetCurrentMap() : nullptr;
+        const std::string_view mapName = mapRaw ? std::string_view(mapRaw) : std::string_view();
+        if (!m_config->IsCategoryAllowedOnMap(mapName, state.ui.category))
+        {
+            NotifyToast(player, HudToastStyle::Warning, "Harita Kurali", "Bu kategori mevcut haritada kapali.");
+            return;
+        }
+        if (!m_config->HasCategoryPermission(player, state.ui.category))
+        {
+            NotifyToast(player, HudToastStyle::Warning, "Yetki Gerekli", "Bu kategori icin yetkiniz bulunmuyor.");
+            return;
+        }
+    }
+
+    // Sanitize paintkit / wear / seed bounds before persisting or applying
+    if (state.ui.draftWeapon.paintKit < 0) state.ui.draftWeapon.paintKit = 0;
+    state.ui.draftWeapon.wear = std::clamp(state.ui.draftWeapon.wear, 0.0001f, 1.0f);
+    state.ui.draftWeapon.seed = std::clamp(state.ui.draftWeapon.seed, 0, 1000);
+    if (state.ui.draftExtras.knifePaint < 0) state.ui.draftExtras.knifePaint = 0;
+    state.ui.draftExtras.knifeWear = std::clamp(state.ui.draftExtras.knifeWear, 0.0001f, 1.0f);
+    state.ui.draftExtras.knifeSeed = std::clamp(state.ui.draftExtras.knifeSeed, 0, 1000);
+    if (state.ui.draftExtras.glovePaint < 0) state.ui.draftExtras.glovePaint = 0;
+    state.ui.draftExtras.gloveWear = std::clamp(state.ui.draftExtras.gloveWear, 0.0001f, 1.0f);
+    state.ui.draftExtras.gloveSeed = std::clamp(state.ui.draftExtras.gloveSeed, 0, 1000);
+
     auto& prof = state.ActiveProfile();
+    const bool isWorkshop = (state.ui.category == SkinCategory::WorkshopModels);
     const bool isExtras =
         (state.ui.category == SkinCategory::Knives || state.ui.category == SkinCategory::Gloves ||
          state.ui.category == SkinCategory::Agents || state.ui.category == SkinCategory::MusicKits ||
          state.ui.category == SkinCategory::Pins || state.ui.category == SkinCategory::Patches ||
-         state.ui.category == SkinCategory::Graffiti ||
-         (state.ui.category == SkinCategory::WorkshopModels && state.ui.draftExtras.customKnifeModelId[0] != '\0'));
+         state.ui.category == SkinCategory::Graffiti);
 
     auto applyForTeam = [&](int team) {
-        if (isExtras)
+        if (isWorkshop)
+        {
+            prof.ExtrasForTeam(team) = state.ui.draftExtras;
+            if (state.ui.editingDefIndex > 0)
+            {
+                state.ui.draftWeapon.defIndex = state.ui.editingDefIndex;
+                prof.WeaponsForTeam(team)[state.ui.editingDefIndex] = state.ui.draftWeapon;
+            }
+        }
+        else if (isExtras)
         {
             prof.ExtrasForTeam(team) = state.ui.draftExtras;
         }
@@ -1009,8 +1076,13 @@ void UiController::ApplyDraftToProfile(CCSPlayerController* player, PlayerSkinSt
 
     if (m_applier)
     {
-        if (state.ui.category == SkinCategory::Knives ||
-            (state.ui.category == SkinCategory::WorkshopModels && state.ui.draftExtras.customKnifeModelId[0] != '\0'))
+        if (isWorkshop)
+        {
+            m_applier->ApplySpawnCosmetics(player);
+            if (state.ui.editingDefIndex > 0)
+                m_applier->RegiveWeapon(player, state.ui.editingDefIndex);
+        }
+        else if (state.ui.category == SkinCategory::Knives)
         {
             m_applier->ApplyKnife(player, false);
         }
@@ -1039,10 +1111,17 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
     if (!m_catalog) return entries;
 
     const auto& prof = state.ActiveProfile();
-    const int team = (state.ui.editTeam == kTeamCT) ? kTeamCT : kTeamT;
+    const int team = ResolveEditTeam(player, state);
     const auto& wMap = prof.WeaponsForTeam(team);
     const auto& ex = prof.ExtrasForTeam(team);
     const std::string qLower = ToLowerAscii(state.ui.searchQuery);
+
+    auto getPaintsFor = [&](uint16_t defIndex) -> std::vector<const CatalogPaintKit*> {
+        if (state.ui.fullCatalog)
+            return m_catalog->GetAllPaintsForWeapon(defIndex);
+        const bool fallback = (m_config && m_config->Config().allowUnmatchedPaints) || !m_catalog->HasAnyPaintCompatibility();
+        return m_catalog->GetPaintsForWeapon(defIndex, fallback);
+    };
 
     auto matchesSearch = [&](std::string_view a, std::string_view b, std::string_view c = "") {
         if (qLower.empty()) return true;
@@ -1076,7 +1155,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
                     }
                 }
 
-                if (state.ui.filterMode == 1 && !hasSkin) continue;
+                if (state.ui.filterMode == 1 && !hasSkin && !HasAnyWeaponFavorite(state, w.defIndex)) continue;
                 if (!matchesSearch(w.displayName, w.designerName, skinName)) continue;
 
                 const std::string iconCls = DeferWeaponIcon(w.defIndex, eqPaint);
@@ -1117,8 +1196,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
             });
         }
 
-        const bool allowUnmatched = m_config && m_config->Config().allowUnmatchedPaints;
-        for (const auto* pk : m_catalog->GetPaintsForWeapon(defIdx, allowUnmatched))
+        for (const auto* pk : getPaintsFor(defIdx))
         {
             const std::string key = std::to_string(defIdx) + ":" + std::to_string(pk->id);
             const bool fav = IsFavorite(state, "weapon", key);
@@ -1176,8 +1254,7 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
                 false, true, ex.knifeDef == kDefIdx && ex.knifePaint == 0, false
             });
         }
-        const bool allowUnmatched = m_config && m_config->Config().allowUnmatchedPaints;
-        for (const auto* pk : m_catalog->GetPaintsForWeapon(kDefIdx, allowUnmatched))
+        for (const auto* pk : getPaintsFor(kDefIdx))
         {
             const std::string key = std::to_string(kDefIdx) + ":" + std::to_string(pk->id);
             const bool fav = IsFavorite(state, "knife", key);
@@ -1228,8 +1305,15 @@ std::vector<UiController::DisplayEntry> UiController::BuildCatalogEntries(CCSPla
         const uint16_t gDefIdx = state.ui.editingGloveDef > 0 ? state.ui.editingGloveDef : 5030;
         const auto* gDef = m_catalog->FindWeaponByDefIndex(gDefIdx);
         const std::string gName = gDef ? gDef->displayName : "Eldiven";
-        const bool allowUnmatched = m_config && m_config->Config().allowUnmatchedPaints;
-        for (const auto* pk : m_catalog->GetPaintsForWeapon(gDefIdx, allowUnmatched))
+        if (qLower.empty() && state.ui.filterMode == 0 && state.ui.rarityFilter == 0)
+        {
+            entries.push_back({
+                "Eldiven", "Varsayilan (Takim)", "STANDART", "r-common", "",
+                EconRarity::Common, 0, 0, "", 0, "", "glove", "0",
+                false, true, ex.gloveDef == 0, false
+            });
+        }
+        for (const auto* pk : getPaintsFor(gDefIdx))
         {
             const std::string key = std::to_string(gDefIdx) + ":" + std::to_string(pk->id);
             const bool fav = IsFavorite(state, "glove", key);
@@ -1443,6 +1527,18 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
     auto* lay = hs.layout.Get();
     if (!lay) return;
 
+    // Prevent hitting CS2's networked m_vecClassNames cap while paging through large catalogs
+    if (lay->m_vecClassNames().Count() >= kHudClassRecycleThreshold)
+    {
+        lay = EnsurePlayerHud(player);
+        if (!lay) return;
+        if (state.ui.open)
+        {
+            SetHudClass(hs, lay, "armory_root", "show", true, player);
+            lay->SetInputCaptureEnabled(true, player);
+        }
+    }
+
     const auto cat = state.ui.category;
     SetHudClass(hs, lay, "armory_root", "grid-mode", state.ui.gridExpanded, player);
 
@@ -1491,13 +1587,13 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             heroTitle = (kd ? kd->displayName : "Bicak") + (pk ? (" | " + pk->displayName) : " | Vanilla");
             heroSub = "Bicak";
             heroRarity = pk ? pk->rarity : EconRarity::Immortal;
-            heroIcon = m_catalog->GetWeaponSkinIconClass(kDef, state.ui.draftExtras.knifePaint, m_config && m_config->Config().allowUnmatchedPaints);
+            heroIcon = m_catalog->GetWeaponSkinIconClass(kDef, state.ui.draftExtras.knifePaint, false);
             heroStatTrak = state.ui.draftExtras.knifeStatTrak;
             heroNameTag = state.ui.draftExtras.knifeNameTag;
             char mbuf[64];
             std::snprintf(mbuf, sizeof(mbuf), "FLOAT %.4f (%s)  |  SEED %d", state.ui.draftExtras.knifeWear, WearTierLabel(state.ui.draftExtras.knifeWear), state.ui.draftExtras.knifeSeed);
             heroMetaLine = mbuf;
-            isHeroFav = IsFavorite(state, "knife", std::to_string(kDef) + ":" + std::to_string(state.ui.draftExtras.knifePaint));
+            isHeroFav = IsFavorite(state, "knife", MakeFavoriteKey(kDef, state.ui.draftExtras.knifePaint));
         }
         else if (cat == SkinCategory::Gloves)
         {
@@ -1507,11 +1603,11 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             heroTitle = (gd ? gd->displayName : "Eldiven") + (pk ? (" | " + pk->displayName) : "");
             heroSub = "Eldiven";
             heroRarity = pk ? pk->rarity : EconRarity::Immortal;
-            heroIcon = m_catalog->GetWeaponSkinIconClass(gDef, state.ui.draftExtras.glovePaint, m_config && m_config->Config().allowUnmatchedPaints);
+            heroIcon = m_catalog->GetWeaponSkinIconClass(gDef, state.ui.draftExtras.glovePaint, false);
             char mbuf[64];
             std::snprintf(mbuf, sizeof(mbuf), "FLOAT %.4f (%s)  |  SEED %d", state.ui.draftExtras.gloveWear, WearTierLabel(state.ui.draftExtras.gloveWear), state.ui.draftExtras.gloveSeed);
             heroMetaLine = mbuf;
-            isHeroFav = IsFavorite(state, "glove", std::to_string(gDef) + ":" + std::to_string(state.ui.draftExtras.glovePaint));
+            isHeroFav = IsFavorite(state, "glove", MakeFavoriteKey(gDef, state.ui.draftExtras.glovePaint));
         }
         else if (cat == SkinCategory::Agents)
         {
@@ -1595,7 +1691,7 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
             heroTitle = (wd ? wd->displayName : "Silah") + (pk ? (" | " + pk->displayName) : " | Varsayilan");
             heroSub = wd ? wd->weaponGroup : "Silah";
             heroRarity = pk ? pk->rarity : EconRarity::Common;
-            heroIcon = m_catalog->GetWeaponSkinIconClass(state.ui.editingDefIndex, state.ui.draftWeapon.paintKit, m_config && m_config->Config().allowUnmatchedPaints);
+            heroIcon = m_catalog->GetWeaponSkinIconClass(state.ui.editingDefIndex, state.ui.draftWeapon.paintKit, false);
             heroStatTrak = state.ui.draftWeapon.statTrakEnabled;
             heroNameTag = state.ui.draftWeapon.nameTag;
             char mbuf[64];
@@ -1934,6 +2030,12 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
     else if (cat == SkinCategory::Patches) headerText = "Ajan Yamalari";
     else if (cat == SkinCategory::Graffiti) headerText = "Grafitiler";
     else if (cat == SkinCategory::WorkshopModels) headerText = "Workshop Modelleri";
+    const bool isPaintDrill =
+        (state.ui.drillLevel == 1) &&
+        (cat == SkinCategory::Weapons || cat == SkinCategory::Knives || cat == SkinCategory::Gloves);
+
+    if (isPaintDrill && state.ui.fullCatalog)
+        headerText += " · Tum Katalog";
     SetHudVar(hs, lay, "catalog_header", "text", headerText.c_str(), player);
 
     SetHudClass(hs, lay, "flt_all", "active", state.ui.filterMode == 0, player);
@@ -1950,8 +2052,21 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
         SetHudVar(hs, lay, "search_query_lbl", "text", chip.c_str(), player);
     }
 
-    SetHudClass(hs, lay, "btn_toggle_grid", "active", state.ui.gridExpanded, player);
-    SetHudVar(hs, lay, "grid_toggle_lbl", "text", state.ui.gridExpanded ? "Vitrin (5)" : "Genis Katalog (15)", player);
+    if (isPaintDrill)
+    {
+        const bool toggleActive = state.ui.fullCatalog || state.ui.gridExpanded;
+        const char* toggleLbl = (!state.ui.fullCatalog && !state.ui.gridExpanded) ? "Tum Katalogu Goster"
+                              : (state.ui.fullCatalog && state.ui.gridExpanded)   ? "Standart Vitrin (5)"
+                              : state.ui.fullCatalog                              ? "Genis Katalog (15)"
+                                                                                  : "Vitrin (5)";
+        SetHudClass(hs, lay, "btn_toggle_grid", "active", toggleActive, player);
+        SetHudVar(hs, lay, "grid_toggle_lbl", "text", toggleLbl, player);
+    }
+    else
+    {
+        SetHudClass(hs, lay, "btn_toggle_grid", "active", state.ui.gridExpanded, player);
+        SetHudVar(hs, lay, "grid_toggle_lbl", "text", state.ui.gridExpanded ? "Vitrin (5)" : "Genis Katalog (15)", player);
+    }
 
     // Sub-filter pills (sub_0..6) & Rarity pills (rar_0..4)
     auto setSub = [&](int i, bool show, bool active, const char* lbl) {
@@ -1973,6 +2088,12 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
         setSub(4, true, state.ui.subTypeFilter == 4, "Sniper");
         setSub(5, true, state.ui.subTypeFilter == 5, "Agir");
         setSub(6, false, false, "");
+    }
+    else if (cat == SkinCategory::Weapons && state.ui.drillLevel == 1)
+    {
+        setSub(0, true, !state.ui.fullCatalog, "Standart Skinler");
+        setSub(1, true, state.ui.fullCatalog, "Tum Katalogu Goster");
+        for (int i = 2; i < 7; ++i) setSub(i, false, false, "");
     }
     else if (cat == SkinCategory::Knives)
     {
@@ -2060,19 +2181,22 @@ void UiController::SyncStudioHud(CCSPlayerController* player, PlayerSkinState& s
         if (i < cardsPerPage && idx < entries.size())
         {
             const auto& e = entries[idx];
+            const bool isSelected = e.equipped || (static_cast<int>(idx) == state.ui.selectedItemIdx);
             SetHudClass(hs, lay, cardId, "show", true, player);
-            SetHudClass(hs, lay, cardId, "selected", (static_cast<int>(idx) == state.ui.selectedItemIdx), player);
+            SetHudClass(hs, lay, cardId, "selected", isSelected, player);
             ApplyIconClass(hs, lay, cardId, hs.lastCardRarityClass[i], e.rarityClass, player);
             SetHudClass(hs, lay, badgeId, "show", e.equipped, player);
             SetHudVar(hs, lay, wLbl, "text", e.title.c_str(), player);
             SetHudVar(hs, lay, sLbl, "text", e.subtitle.c_str(), player);
             SetHudVar(hs, lay, tagLbl, "text", e.tagText.c_str(), player);
             ApplyIconClass(hs, lay, iconId, hs.lastCardIconClass[i],
-                       ResolveIconClass(m_catalog, e.iconClass, m_config && m_config->Config().allowUnmatchedPaints), player);
+                       ResolveIconClass(m_catalog, e.iconClass, false), player);
         }
         else
         {
             SetHudClass(hs, lay, cardId, "show", false, player);
+            SetHudClass(hs, lay, cardId, "selected", false, player);
+            SetHudClass(hs, lay, badgeId, "show", false, player);
             ApplyIconClass(hs, lay, iconId, hs.lastCardIconClass[i], "", player);
         }
     }
@@ -2104,6 +2228,7 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
         state->ui.selectedItemIdx = -1;
         state->ui.rarityFilter = 0;
         state->ui.subTypeFilter = 0;
+        state->ui.fullCatalog = false;
         state->ui.searchQuery.clear();
         if (cat == SkinCategory::Stickers) state->ui.inspectorTab = StudioInspectorTab::Stickers;
         else if (cat == SkinCategory::Charms) state->ui.inspectorTab = StudioInspectorTab::Charm;
@@ -2116,15 +2241,16 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
         if (idx >= 0 && idx < kMaxProfiles)
         {
             state->activeProfileSlot = idx + 1;
+            state->ui.selectedItemIdx = -1;
             state->dirty = true;
             LoadDraftFromProfile(player, *state);
             if (m_applier) m_applier->ApplySpawnCosmetics(player);
             NotifyToast(player, HudToastStyle::Info, "Profil", state->ActiveProfile().name.c_str());
         }
     }
-    else if (id == "team_t") { state->ui.editTeam = kTeamT; LoadDraftFromProfile(player, *state); }
-    else if (id == "team_ct") { state->ui.editTeam = kTeamCT; LoadDraftFromProfile(player, *state); }
-    else if (id == "team_both") { state->ui.editTeam = kTeamBoth; LoadDraftFromProfile(player, *state); }
+    else if (id == "team_t") { state->ui.editTeam = kTeamT; state->ui.selectedItemIdx = -1; LoadDraftFromProfile(player, *state); }
+    else if (id == "team_ct") { state->ui.editTeam = kTeamCT; state->ui.selectedItemIdx = -1; LoadDraftFromProfile(player, *state); }
+    else if (id == "team_both") { state->ui.editTeam = kTeamBoth; state->ui.selectedItemIdx = -1; LoadDraftFromProfile(player, *state); }
     else if (id == "btn_sync_teams" || id == "btn_sync_teams_r") { SyncCurrentItemToBothTeams(player, *state); }
     else if (id == "cat_weapons") switchCategory(SkinCategory::Weapons);
     else if (id == "cat_knives") switchCategory(SkinCategory::Knives);
@@ -2144,12 +2270,40 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
         state->ui.selectedItemIdx = -1;
         state->ui.rarityFilter = 0;
         state->ui.subTypeFilter = 0;
+        state->ui.fullCatalog = false;
         state->ui.searchQuery.clear();
     }
     else if (id == "btn_toggle_grid")
     {
-        state->ui.gridExpanded = !state->ui.gridExpanded;
+        const bool isPaintDrill =
+            (state->ui.drillLevel == 1) &&
+            (state->ui.category == SkinCategory::Weapons ||
+             state->ui.category == SkinCategory::Knives ||
+             state->ui.category == SkinCategory::Gloves);
+        if (isPaintDrill)
+        {
+            if (!state->ui.fullCatalog && !state->ui.gridExpanded)
+            {
+                state->ui.fullCatalog = true;
+                state->ui.gridExpanded = true;
+                NotifyToast(player, HudToastStyle::Info, "Tum Katalog", "Tum oyun skinleri bu oge icin acildi.");
+            }
+            else if (state->ui.fullCatalog && state->ui.gridExpanded)
+            {
+                state->ui.fullCatalog = false;
+                state->ui.gridExpanded = false;
+            }
+            else
+            {
+                state->ui.gridExpanded = !state->ui.gridExpanded;
+            }
+        }
+        else
+        {
+            state->ui.gridExpanded = !state->ui.gridExpanded;
+        }
         state->ui.page = 0;
+        state->ui.selectedItemIdx = -1;
     }
     else if (id == "btn_shuffle")
     {
@@ -2177,20 +2331,58 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
     {
         state->ui.searchQuery.clear();
         state->ui.page = 0;
+        state->ui.selectedItemIdx = -1;
     }
-    else if (id == "flt_all") { state->ui.filterMode = 0; state->ui.page = 0; }
-    else if (id == "flt_fav") { state->ui.filterMode = 1; state->ui.page = 0; }
-    else if (id == "flt_held") { state->ui.filterMode = 2; state->ui.page = 0; }
+    else if (id == "flt_all") { state->ui.filterMode = 0; state->ui.page = 0; state->ui.selectedItemIdx = -1; }
+    else if (id == "flt_fav") { state->ui.filterMode = 1; state->ui.page = 0; state->ui.selectedItemIdx = -1; }
+    else if (id == "flt_held")
+    {
+        const uint16_t held = GetHeldWeaponDefIndex(player);
+        if (IsCatalogWeaponDef(held))
+        {
+            state->ui.category = SkinCategory::Weapons;
+            state->ui.editingDefIndex = held;
+            state->ui.drillLevel = 1;
+            state->ui.filterMode = 2;
+            state->ui.page = 0;
+            state->ui.selectedItemIdx = -1;
+            LoadDraftFromProfile(player, *state);
+        }
+        else if (IsKnifeDef(held))
+        {
+            state->ui.category = SkinCategory::Knives;
+            state->ui.drillLevel = 1;
+            if (held >= 500)
+                state->ui.editingKnifeDef = held;
+            state->ui.filterMode = 0;
+            state->ui.page = 0;
+            state->ui.selectedItemIdx = -1;
+            LoadDraftFromProfile(player, *state);
+            NotifyToast(player, HudToastStyle::Info, "Eldeki Bicak", "Bicak desenlerine gecildi.");
+        }
+        else
+        {
+            NotifyToast(player, HudToastStyle::Info, "Eldeki Silah", "Elinizde desenlenebilir bir silah bulunmuyor.");
+        }
+    }
     else if (id.rfind("sub_", 0) == 0)
     {
         const int sIdx = std::atoi(id.c_str() + 4);
         state->ui.page = 0;
-        if (state->ui.category == SkinCategory::Knives)
+        state->ui.selectedItemIdx = -1;
+        if (state->ui.category == SkinCategory::Weapons && state->ui.drillLevel == 1)
+        {
+            state->ui.fullCatalog = (sIdx == 1);
+            if (state->ui.fullCatalog)
+                NotifyToast(player, HudToastStyle::Info, "Tum Katalog", "Tum oyun skinleri bu silah icin acildi.");
+        }
+        else if (state->ui.category == SkinCategory::Knives)
         {
             if (sIdx == 0)
             {
                 state->ui.drillLevel = 0;
                 state->ui.subTypeFilter = 0;
+                state->ui.fullCatalog = false;
             }
             else if (const uint16_t kd = KnifeDefForSubFilter(sIdx); kd > 0)
             {
@@ -2198,6 +2390,8 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
                 state->ui.draftExtras.knifeDef = kd;
                 state->ui.draftExtras.customKnifeModelId[0] = '\0';
                 state->ui.subTypeFilter = sIdx;
+                state->ui.rarityFilter = 0;
+                state->ui.searchQuery.clear();
                 state->ui.drillLevel = 1;
                 ApplyDraftToProfile(player, *state);
             }
@@ -2208,11 +2402,14 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
             {
                 state->ui.drillLevel = 0;
                 state->ui.subTypeFilter = 0;
+                state->ui.fullCatalog = false;
             }
             else if (const uint16_t gd = GloveDefForSubFilter(sIdx); gd > 0)
             {
                 state->ui.editingGloveDef = gd;
                 state->ui.subTypeFilter = sIdx;
+                state->ui.rarityFilter = 0;
+                state->ui.searchQuery.clear();
                 state->ui.drillLevel = 1;
             }
         }
@@ -2225,9 +2422,10 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
     {
         state->ui.rarityFilter = std::clamp(std::atoi(id.c_str() + 4), 0, 4);
         state->ui.page = 0;
+        state->ui.selectedItemIdx = -1;
     }
-    else if (id == "page_prev") { if (state->ui.page > 0) state->ui.page--; }
-    else if (id == "page_next") { state->ui.page++; }
+    else if (id == "page_prev") { if (state->ui.page > 0) state->ui.page--; state->ui.selectedItemIdx = -1; }
+    else if (id == "page_next") { state->ui.page++; state->ui.selectedItemIdx = -1; }
     else if (id.rfind("item_", 0) == 0)
     {
         const int localIdx = std::atoi(id.c_str() + 5);
@@ -2244,6 +2442,7 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
                 state->ui.drillLevel = 1;
                 state->ui.page = 0;
                 state->ui.rarityFilter = 0;
+                state->ui.fullCatalog = false;
                 state->ui.searchQuery.clear();
                 state->ui.selectedItemIdx = -1;
                 SyncStudioHud(player, *state);
@@ -2524,7 +2723,16 @@ bool UiController::ApplyDisplayEntry(CCSPlayerController* player, PlayerSkinStat
     }
     else if (state.ui.category == SkinCategory::WorkshopModels)
     {
-        if (e.defIndex >= 500)
+        const CustomWorkshopModel* wm = m_catalog ? m_catalog->FindWorkshopModel(e.customModelId) : nullptr;
+        if (wm && wm->category == SkinCategory::Agents)
+        {
+            std::snprintf(state.ui.draftExtras.customAgentModelId, sizeof(state.ui.draftExtras.customAgentModelId), "%s", e.customModelId.c_str());
+        }
+        else if (wm && wm->category == SkinCategory::Gloves)
+        {
+            std::snprintf(state.ui.draftExtras.customGloveModelId, sizeof(state.ui.draftExtras.customGloveModelId), "%s", e.customModelId.c_str());
+        }
+        else if ((wm && wm->category == SkinCategory::Knives) || e.defIndex >= 500)
         {
             std::snprintf(state.ui.draftExtras.customKnifeModelId, sizeof(state.ui.draftExtras.customKnifeModelId), "%s", e.customModelId.c_str());
         }
@@ -2640,7 +2848,10 @@ void UiController::OpenHtmlCategory(CCSPlayerController* player, SkinCategory ca
     auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), defMode);
     state.ui.category = cat;
     if (!preserveDrill)
+    {
         state.ui.drillLevel = 0;
+        state.ui.fullCatalog = false;
+    }
 
     state.ui.searchQuery.clear();
     state.ui.filterMode = 0;
@@ -2698,6 +2909,21 @@ void UiController::OpenHtmlCategory(CCSPlayerController* player, SkinCategory ca
         else
             OpenHtmlHub(p);
     });
+
+    if (state.ui.drillLevel == 1 &&
+        (cat == SkinCategory::Weapons || cat == SkinCategory::Knives || cat == SkinCategory::Gloves))
+    {
+        const std::string catToggleLabel = state.ui.fullCatalog
+                                               ? "[X] Tum Katalog Acik (Standarta Don)"
+                                               : "[+] Tum Katalogu Goster (Tum Skinler)";
+        menu->AddMenuOption(catToggleLabel, [this, cat](CCSPlayerController* p, ChatMenuOption&) {
+            if (!p || !m_storage) return;
+            auto* st = m_storage->GetPlayerState(p->GetSteamID());
+            if (!st) return;
+            st->ui.fullCatalog = !st->ui.fullCatalog;
+            OpenHtmlCategory(p, cat, true);
+        });
+    }
 
     const auto entries = BuildCatalogEntries(player, state);
     for (const auto& e : entries)
@@ -3031,59 +3257,99 @@ void UiController::CmdOpenStudio(const Source2ModCommandContext& ctx, const Sour
 void UiController::CmdSetFloat(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
     auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
-    if (!player || !m_storage) return;
+    if (!player || !m_storage || player->GetSteamID() == 0) return;
     if (args.ArgC() < 2) { OpenStudio(player, SkinCategory::Weapons); return; }
 
-    auto* state = m_storage->GetPlayerState(player->GetSteamID());
-    if (!state) return;
+    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
+    auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), defMode);
     const uint16_t held = GetHeldWeaponDefIndex(player);
-    if (IsCatalogWeaponDef(held))
-        state->ui.editingDefIndex = held;
-    LoadDraftFromProfile(player, *state);
-    state->ui.draftWeapon.wear = std::clamp(std::strtof(args.Arg(1), nullptr), 0.0001f, 1.0f);
-    ApplyDraftToProfile(player, *state);
-    NotifyToast(player, HudToastStyle::Success, "Float", args.Arg(1));
+    const float wearVal = std::clamp(std::strtof(args.Arg(1), nullptr), 0.0001f, 1.0f);
+    if (IsKnifeDef(held))
+    {
+        state.ui.category = SkinCategory::Knives;
+        LoadDraftFromProfile(player, state);
+        state.ui.draftExtras.knifeWear = wearVal;
+    }
+    else
+    {
+        state.ui.category = SkinCategory::Weapons;
+        if (IsCatalogWeaponDef(held))
+            state.ui.editingDefIndex = held;
+        LoadDraftFromProfile(player, state);
+        state.ui.draftWeapon.wear = wearVal;
+    }
+    ApplyDraftToProfile(player, state);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.4f", wearVal);
+    NotifyToast(player, HudToastStyle::Success, "Float", buf);
 }
 
 void UiController::CmdSetSeed(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
     auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
-    if (!player || !m_storage) return;
+    if (!player || !m_storage || player->GetSteamID() == 0) return;
     if (args.ArgC() < 2) { OpenStudio(player, SkinCategory::Weapons); return; }
 
-    auto* state = m_storage->GetPlayerState(player->GetSteamID());
-    if (!state) return;
+    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
+    auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), defMode);
     const uint16_t held = GetHeldWeaponDefIndex(player);
-    if (IsCatalogWeaponDef(held))
-        state->ui.editingDefIndex = held;
-    LoadDraftFromProfile(player, *state);
-    state->ui.draftWeapon.seed = std::clamp(std::atoi(args.Arg(1)), 0, 1000);
-    ApplyDraftToProfile(player, *state);
-    NotifyToast(player, HudToastStyle::Success, "Pattern Seed", args.Arg(1));
+    const int32_t seedVal = std::clamp(std::atoi(args.Arg(1)), 0, 1000);
+    if (IsKnifeDef(held))
+    {
+        state.ui.category = SkinCategory::Knives;
+        LoadDraftFromProfile(player, state);
+        state.ui.draftExtras.knifeSeed = seedVal;
+    }
+    else
+    {
+        state.ui.category = SkinCategory::Weapons;
+        if (IsCatalogWeaponDef(held))
+            state.ui.editingDefIndex = held;
+        LoadDraftFromProfile(player, state);
+        state.ui.draftWeapon.seed = seedVal;
+    }
+    ApplyDraftToProfile(player, state);
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%d", seedVal);
+    NotifyToast(player, HudToastStyle::Success, "Pattern Seed", buf);
 }
 
 void UiController::CmdSetNameTag(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
     auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
-    if (!player || !m_storage) return;
-    auto* state = m_storage->GetPlayerState(player->GetSteamID());
-    if (!state) return;
+    if (!player || !m_storage || player->GetSteamID() == 0) return;
 
+    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
+    auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), defMode);
     const uint16_t held = GetHeldWeaponDefIndex(player);
-    if (IsCatalogWeaponDef(held))
-        state->ui.editingDefIndex = held;
-    LoadDraftFromProfile(player, *state);
-    std::snprintf(state->ui.draftWeapon.nameTag, sizeof(state->ui.draftWeapon.nameTag), "%s", args.ArgC() >= 2 ? args.ArgS() : "");
-    ApplyDraftToProfile(player, *state);
-    NotifyToast(player, HudToastStyle::Success, "NameTag", state->ui.draftWeapon.nameTag[0] ? state->ui.draftWeapon.nameTag : "Temizlendi");
+    const char* tagText = (args.ArgC() >= 2) ? args.ArgS() : "";
+    if (IsKnifeDef(held))
+    {
+        state.ui.category = SkinCategory::Knives;
+        LoadDraftFromProfile(player, state);
+        std::snprintf(state.ui.draftExtras.knifeNameTag, sizeof(state.ui.draftExtras.knifeNameTag), "%s", tagText);
+        ApplyDraftToProfile(player, state);
+        NotifyToast(player, HudToastStyle::Success, "NameTag", state.ui.draftExtras.knifeNameTag[0] ? state.ui.draftExtras.knifeNameTag : "Temizlendi");
+    }
+    else
+    {
+        state.ui.category = SkinCategory::Weapons;
+        if (IsCatalogWeaponDef(held))
+            state.ui.editingDefIndex = held;
+        LoadDraftFromProfile(player, state);
+        std::snprintf(state.ui.draftWeapon.nameTag, sizeof(state.ui.draftWeapon.nameTag), "%s", tagText);
+        ApplyDraftToProfile(player, state);
+        NotifyToast(player, HudToastStyle::Success, "NameTag", state.ui.draftWeapon.nameTag[0] ? state.ui.draftWeapon.nameTag : "Temizlendi");
+    }
 }
 
 void UiController::CmdInspectLink(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
     auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
-    if (!player || !m_storage || args.ArgC() < 2) return;
-    auto* state = m_storage->GetPlayerState(player->GetSteamID());
-    if (!state) return;
+    if (!player || !m_storage || player->GetSteamID() == 0 || args.ArgC() < 2) return;
+
+    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
+    auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), defMode);
 
     auto dec = InspectCodec::DecodeInspectLink(args.ArgS());
     if (!dec)
@@ -3092,17 +3358,35 @@ void UiController::CmdInspectLink(const Source2ModCommandContext& ctx, const Sou
         return;
     }
 
-    state->ui.editingDefIndex = dec->defIndex;
-    state->ui.draftWeapon.defIndex = dec->defIndex;
-    state->ui.draftWeapon.paintKit = dec->paintKit;
-    state->ui.draftWeapon.wear = dec->wear;
-    state->ui.draftWeapon.seed = dec->seed;
-    state->ui.draftWeapon.statTrakEnabled = dec->hasStatTrak;
-    state->ui.draftWeapon.statTrakKills = dec->statTrakKills;
-    std::snprintf(state->ui.draftWeapon.nameTag, sizeof(state->ui.draftWeapon.nameTag), "%s", dec->customName.c_str());
-    for (int i = 0; i < 5; ++i) state->ui.draftWeapon.stickers[i] = dec->stickers[i];
-    state->ui.draftWeapon.charm = dec->charm;
-    ApplyDraftToProfile(player, *state);
+    if (IsKnifeDef(dec->defIndex))
+    {
+        state.ui.category = SkinCategory::Knives;
+        state.ui.editingKnifeDef = dec->defIndex;
+        LoadDraftFromProfile(player, state);
+        state.ui.draftExtras.knifeDef = dec->defIndex;
+        state.ui.draftExtras.knifePaint = dec->paintKit;
+        state.ui.draftExtras.knifeWear = dec->wear;
+        state.ui.draftExtras.knifeSeed = dec->seed;
+        state.ui.draftExtras.knifeStatTrak = dec->hasStatTrak;
+        state.ui.draftExtras.knifeStatTrakKills = dec->statTrakKills;
+        std::snprintf(state.ui.draftExtras.knifeNameTag, sizeof(state.ui.draftExtras.knifeNameTag), "%s", dec->customName.c_str());
+    }
+    else
+    {
+        state.ui.category = SkinCategory::Weapons;
+        state.ui.editingDefIndex = dec->defIndex;
+        LoadDraftFromProfile(player, state);
+        state.ui.draftWeapon.defIndex = dec->defIndex;
+        state.ui.draftWeapon.paintKit = dec->paintKit;
+        state.ui.draftWeapon.wear = dec->wear;
+        state.ui.draftWeapon.seed = dec->seed;
+        state.ui.draftWeapon.statTrakEnabled = dec->hasStatTrak;
+        state.ui.draftWeapon.statTrakKills = dec->statTrakKills;
+        std::snprintf(state.ui.draftWeapon.nameTag, sizeof(state.ui.draftWeapon.nameTag), "%s", dec->customName.c_str());
+        for (int i = 0; i < 5; ++i) state.ui.draftWeapon.stickers[i] = dec->stickers[i];
+        state.ui.draftWeapon.charm = dec->charm;
+    }
+    ApplyDraftToProfile(player, state);
     NotifyToast(player, HudToastStyle::Success, "Inspect", "Skin ve tum sticker/charm eklendi.");
 }
 
@@ -3275,12 +3559,13 @@ void UiController::CmdCatalogStats(const Source2ModCommandContext& ctx, const So
 {
     if (!m_catalog) return;
     REPLY_TO_COMMAND(ctx,
-                     "[S2M Skins] Katalog: %zu silah, %zu bicak, %zu eldiven, %zu ajan, %zu skin, %zu sticker, %zu charm, %zu muzik, %zu pin, %zu patch, %zu grafiti, %zu workshop.",
+                     "[S2M Skins] Katalog: %zu silah, %zu bicak, %zu eldiven, %zu ajan, %zu skin (%zu uyumluluk baglantisi), %zu sticker, %zu charm, %zu muzik, %zu pin, %zu patch, %zu grafiti, %zu workshop.",
                      m_catalog->Weapons().size(),
                      m_catalog->Knives().size(),
                      m_catalog->Gloves().size(),
                      m_catalog->Agents().size(),
                      m_catalog->PaintKits().size(),
+                     m_catalog->CountCompatiblePaintLinks(),
                      m_catalog->Stickers().size(),
                      m_catalog->Charms().size(),
                      m_catalog->MusicKits().size(),

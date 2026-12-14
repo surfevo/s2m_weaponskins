@@ -505,6 +505,134 @@ void TestTwoPassRarityGloveFilteringAndVpkIcons()
     std::printf("[PASS] TestTwoPassRarityGloveFilteringAndVpkIcons\n");
 }
 
+void TestItemSetsClientLootListsAndFullCatalog()
+{
+    EconCatalog catalog;
+    // Simulates modern CS2 dedicated server items_game.txt: NO alternate_icons2, NO VPK icon scan.
+    // Includes VDF conditional tags [$WIN32], inherited prefabs, default knives, item_sets & client_loot_lists.
+    const std::string itemsGame =
+        "\"items_game\"\n"
+        "{\n"
+        "  \"prefabs\"\n"
+        "  {\n"
+        "    \"hands_custom_wrap\" { \"prefab\" \"hands_paintable\" }\n"
+        "  }\n"
+        "  \"items\"\n"
+        "  {\n"
+        "    \"7\"   { \"name\" \"weapon_ak47\" \"item_name\" \"AK-47\" [$WIN32] }\n"
+        "    \"9\"   { \"name\" \"weapon_awp\" \"item_name\" \"AWP\" }\n"
+        "    \"42\"  { \"name\" \"weapon_knife\" \"prefab\" \"melee\" \"baseitem\" \"1\" \"item_name\" \"Knife\" }\n"
+        "    \"59\"  { \"name\" \"weapon_knife_t\" \"prefab\" \"melee\" \"baseitem\" \"1\" \"item_name\" \"Knife T\" }\n"
+        "    \"507\" { \"name\" \"weapon_knife_karambit\" \"prefab\" \"melee_unusual\" \"item_name\" \"Karambit\" }\n"
+        "    \"5030\" { \"name\" \"sporty_gloves\" \"prefab\" \"hands_custom_wrap\" \"item_name\" \"Sport Gloves\" }\n"
+        "    \"5034\" { \"name\" \"specialist_gloves\" \"prefab\" \"hands_paintable\" \"item_name\" \"Specialist Gloves\" }\n"
+        "  }\n"
+        "  \"paint_kits\"\n"
+        "  {\n"
+        "    \"279\"   { \"name\" \"cu_awp_asimov\" \"description_tag\" \"Asiimov\" \"use_legacy_model\" \"1\" }\n"
+        "    \"282\"   { \"name\" \"cu_ak47_cobra\" \"description_tag\" \"Redline\" \"use_legacy_model\" \"1\" }\n"
+        "    \"415\"   { \"name\" \"am_ruby_marbleized\" \"description_tag\" \"Doppler\" }\n"
+        "    \"419\"   { \"name\" \"am_doppler_phase2\" \"description_tag\" \"Doppler\" }\n"
+        "    \"10037\" { \"name\" \"sporty_light_blue\" \"description_tag\" \"Pandora's Box\" }\n"
+        "    \"10033\" { \"name\" \"specialist_kimono_diamonds_red\" \"description_tag\" \"Crimson Kimono\" }\n"
+        "  }\n"
+        "  \"paint_kits_rarity\"\n"
+        "  {\n"
+        "    \"cu_awp_asimov\" \"ancient\"\n"
+        "    \"cu_ak47_cobra\" \"legendary\"\n"
+        "    \"am_ruby_marbleized\" \"immortal\"\n"
+        "    \"am_doppler_phase2\" \"immortal\"\n"
+        "    \"sporty_light_blue\" \"immortal\"\n"
+        "    \"specialist_kimono_diamonds_red\" \"immortal\"\n"
+        "  }\n"
+        "  \"item_sets\"\n"
+        "  {\n"
+        "    \"set_phoenix\"\n"
+        "    {\n"
+        "      \"items\"\n"
+        "      {\n"
+        "        \"[cu_awp_asimov]weapon_awp\" \"1\"\n"
+        "        \"[cu_ak47_cobra]weapon_ak47\" \"1\"\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "  \"client_loot_lists\"\n"
+        "  {\n"
+        "    \"crate_chroma_unusual\"\n"
+        "    {\n"
+        "      \"[am_ruby_marbleized]weapon_knife_karambit\" \"1\"\n"
+        "      \"[am_doppler_phase2]weapon_knife_karambit\" \"1\"\n"
+        "    }\n"
+        "    \"crate_glove_unusual\"\n"
+        "    {\n"
+        "      \"[sporty_light_blue]sporty_gloves\" \"1\"\n"
+        "      \"[specialist_kimono_diamonds_red]specialist_gloves\" \"1\"\n"
+        "    }\n"
+        "  }\n"
+        "}\n";
+
+    assert(catalog.ParseItemsGameText(itemsGame));
+
+    // Default knives must NOT leak into regular weapons list
+    assert(catalog.FindWeaponByDefIndex(42) == nullptr);
+    assert(catalog.FindWeaponByDefIndex(59) == nullptr);
+    assert(catalog.Weapons().size() == 2);
+
+    // Inherited glove prefab must be detected
+    assert(catalog.Gloves().size() == 2);
+    assert(catalog.HasAnyPaintCompatibility());
+    assert(catalog.CountCompatiblePaintLinks() == 6);
+
+    // Doppler phases must be cleanly disambiguated
+    const auto* ruby = catalog.FindPaintKit(415);
+    const auto* p2 = catalog.FindPaintKit(419);
+    assert(ruby && ruby->displayName == "Doppler (Ruby)");
+    assert(p2 && p2->displayName == "Doppler (Phase 2)");
+
+    // Standard view: each weapon/knife/glove sees ONLY its official skins
+    const auto akStd = catalog.GetPaintsForWeapon(7, false);
+    assert(akStd.size() == 1 && akStd[0]->id == 282);
+    const auto karambitStd = catalog.GetPaintsForWeapon(507, false);
+    assert(karambitStd.size() == 2);
+    const auto sportStd = catalog.GetPaintsForWeapon(5030, false);
+    assert(sportStd.size() == 1 && sportStd[0]->id == 10037);
+
+    // Full Catalog view ("Tum Katalogu Goster"): unlocks ALL weapon+knife skins on any weapon/knife (e.g. Karambit | Asiimov)
+    const auto karambitAll = catalog.GetAllPaintsForWeapon(507);
+    assert(karambitAll.size() == 4); // Asiimov, Redline, Doppler Ruby, Doppler Phase 2 (no glove kits!)
+    bool foundAsiimovOnKarambit = false;
+    for (const auto* pk : karambitAll)
+    {
+        assert(pk->id < 10000);
+        if (pk->id == 279) foundAsiimovOnKarambit = true;
+    }
+    assert(foundAsiimovOnKarambit);
+
+    const auto akAll = catalog.GetAllPaintsForWeapon(7);
+    assert(akAll.size() == 4);
+    for (const auto* pk : akAll)
+        assert(pk->id < 10000);
+
+    // Gloves Full Catalog unlocks all glove finishes across glove models, never weapon finishes
+    const auto sportAll = catalog.GetAllPaintsForWeapon(5030);
+    assert(sportAll.size() == 2);
+    for (const auto* pk : sportAll)
+        assert(pk->id >= 10000);
+
+    // Cross-weapon icon fallback: Karambit | Asiimov reuses official AWP Asiimov econ icon class (exists in econ_thumbs.vcss)
+    const std::string awpAsiimovIcon = catalog.GetWeaponSkinIconClass(9, 279, false);
+    const std::string karambitAsiimovIcon = catalog.GetWeaponSkinIconClass(507, 279, false);
+    assert(!awpAsiimovIcon.empty());
+    assert(karambitAsiimovIcon == awpAsiimovIcon);
+
+    // Invalid / negative paintkit IDs safely fall back to base weapon icon
+    const std::string baseKarambitIcon = catalog.GetBaseWeaponIconClass(507);
+    assert(catalog.GetWeaponSkinIconClass(507, 999999, false) == baseKarambitIcon);
+    assert(catalog.GetWeaponSkinIconClass(507, -10, false) == baseKarambitIcon);
+
+    std::printf("[PASS] TestItemSetsClientLootListsAndFullCatalog\n");
+}
+
 } // namespace
 
 int main()
@@ -517,6 +645,7 @@ int main()
     TestAgentNormalizationAndLegacyWeaponMatch();
     TestArmoryRarityAndMusicInternalName();
     TestTwoPassRarityGloveFilteringAndVpkIcons();
+    TestItemSetsClientLootListsAndFullCatalog();
     std::printf("All s2m_weaponskins core unit tests passed.\n");
     return 0;
 }

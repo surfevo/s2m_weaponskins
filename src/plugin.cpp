@@ -35,7 +35,7 @@ public:
     const char* GetAuthor() override { return "Devrim"; }
     const char* GetName() override { return "S2M WeaponSkins"; }
     const char* GetDescription() override { return "Native C++20 CS2 Weapon Skins, Modern Econ Armory HUD & Cosmetics"; }
-    const char* GetVersion() override { return "2.0.0"; }
+    const char* GetVersion() override { return "2.1.0"; }
 
     void OnAllSource2ModPluginsLoaded() override;
     void OnPluginUnload(PluginId id, const char* pszName) override;
@@ -200,12 +200,13 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
     (void)error;
     (void)maxlen;
     SOURCE2MOD_LOG(
-        "S2M WeaponSkins v2 yuklendi (%zu silah, %zu bicak, %zu eldiven, %zu ajan, %zu skin, %zu sticker, %zu charm, %zu patch, %zu workshop).\n",
+        "S2M WeaponSkins v2 yuklendi (%zu silah, %zu bicak, %zu eldiven, %zu ajan, %zu skin, %zu uyumluluk baglantisi, %zu sticker, %zu charm, %zu patch, %zu workshop).\n",
         m_catalog.Weapons().size(),
         m_catalog.Knives().size(),
         m_catalog.Gloves().size(),
         m_catalog.Agents().size(),
         m_catalog.PaintKits().size(),
+        m_catalog.CountCompatiblePaintLinks(),
         m_catalog.Stickers().size(),
         m_catalog.Charms().size(),
         m_catalog.Patches().size(),

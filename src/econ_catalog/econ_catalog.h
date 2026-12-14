@@ -145,6 +145,10 @@ public:
     const CustomWorkshopModel* FindWorkshopModel(std::string_view id) const;
 
     std::vector<const CatalogPaintKit*> GetPaintsForWeapon(uint16_t defIndex, bool includeAllFallback = false) const;
+    std::vector<const CatalogPaintKit*> GetAllPaintsForWeapon(uint16_t defIndex) const;
+    bool IsPaintCompatibleWithWeapon(uint16_t defIndex, int32_t paintKit) const;
+    bool HasAnyPaintCompatibility() const;
+    size_t CountCompatiblePaintLinks() const;
     void IndexDefaultGeneratedIcons(const std::vector<std::string>& relPaths);
     std::vector<std::string> GetAllWorkshopModelPaths() const;
     std::vector<std::string> GetAllPrecacheModelPaths() const;

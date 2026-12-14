@@ -124,8 +124,10 @@ void ConfigManager::LoadMainConfig(const std::string& dir)
             }
         }
 
-        m_config.itemsGamePath = root->GetString("items_game_path", m_config.itemsGamePath.c_str());
-        m_config.itemsLocalizeDir = root->GetString("items_localize_dir", m_config.itemsLocalizeDir.c_str());
+        if (const char* ig = root->GetString("items_game_path", ""); ig && *ig)
+            m_config.itemsGamePath = ig;
+        if (const char* loc = root->GetString("items_localize_dir", ""); loc && *loc)
+            m_config.itemsLocalizeDir = loc;
         m_config.allowUnmatchedPaints = root->GetBool("allow_unmatched_paints", m_config.allowUnmatchedPaints);
         m_config.autoSaveIntervalSec = root->GetFloat("auto_save_interval_sec", m_config.autoSaveIntervalSec);
 

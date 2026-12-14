@@ -414,6 +414,12 @@ void StorageManager::LoadWeaponsAndExtras(uint64_t steamId64, PlayerLoadedCallba
             auto* st2 = GetPlayerState(steamId64);
             if (!st2) return;
 
+            for (auto& p : st2->profiles)
+            {
+                p.extrasT = {};
+                p.extrasCT = {};
+            }
+
             if (q2 && q2->GetResultSet())
             {
                 auto* rs2 = q2->GetResultSet();

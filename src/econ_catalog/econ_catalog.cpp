@@ -68,9 +68,62 @@ bool IsIgnoredUtilityWeapon(std::string_view lowerName)
         "weapon_tagrenade", "weapon_snowball", "weapon_bumpmine", "weapon_breachcharge",
         "weapon_zone_repulsor", "weapon_shield", "weapon_tablet", "weapon_fists",
         "weapon_melee", "weapon_axe", "weapon_hammer", "weapon_spanner",
-        "weapon_diversion", "weapon_firebomb", "weapon_frag_grenade"
+        "weapon_diversion", "weapon_firebomb", "weapon_frag_grenade",
+        "weapon_knife", "weapon_knife_t"
     };
     return kIgnored.count(lowerName) > 0;
+}
+
+std::string InferRarityFromListName(std::string_view listNameLower)
+{
+    static constexpr std::array<std::pair<std::string_view, const char*>, 8> kSuffixes = {{
+        { "_unusual",   "immortal"  },
+        { "_immortal",  "immortal"  },
+        { "_ancient",   "ancient"   },
+        { "_legendary", "legendary" },
+        { "_mythical",  "mythical"  },
+        { "_rare",      "rare"      },
+        { "_uncommon",  "uncommon"  },
+        { "_common",    "common"    },
+    }};
+    for (const auto& [suf, rar] : kSuffixes)
+    {
+        if (listNameLower.size() > suf.size() &&
+            listNameLower.compare(listNameLower.size() - suf.size(), suf.size(), suf) == 0)
+        {
+            return rar;
+        }
+    }
+    return {};
+}
+
+std::string FormatPaintDisplayName(std::string_view internalName, const std::string& resolvedName)
+{
+    const std::string lowInt = ToLower(internalName);
+    const std::string lowDisp = ToLower(resolvedName);
+    auto appendIfMissing = [&](std::string_view needle, const char* suffix) -> std::string {
+        if (lowDisp.find(needle) != std::string::npos)
+            return resolvedName;
+        return resolvedName + suffix;
+    };
+
+    if (lowInt.find("ruby_marbleized") != std::string::npos)
+        return appendIfMissing("ruby", " (Ruby)");
+    if (lowInt.find("sapphire_marbleized") != std::string::npos)
+        return appendIfMissing("sapphire", " (Sapphire)");
+    if (lowInt.find("blackpearl_marbleized") != std::string::npos)
+        return appendIfMissing("black pearl", " (Black Pearl)");
+    if (lowInt.find("emerald_marbleized") != std::string::npos)
+        return appendIfMissing("emerald", " (Emerald)");
+    if (lowInt.find("doppler_phase1") != std::string::npos)
+        return appendIfMissing("phase 1", " (Phase 1)");
+    if (lowInt.find("doppler_phase2") != std::string::npos)
+        return appendIfMissing("phase 2", " (Phase 2)");
+    if (lowInt.find("doppler_phase3") != std::string::npos)
+        return appendIfMissing("phase 3", " (Phase 3)");
+    if (lowInt.find("doppler_phase4") != std::string::npos)
+        return appendIfMissing("phase 4", " (Phase 4)");
+    return resolvedName;
 }
 
 // Self-contained FIPS 180-4 SHA-256 for econ-<12hex> CSS class generation.
@@ -165,59 +218,67 @@ public:
 
     bool NextToken(std::string& out, bool& wasQuoted)
     {
-        SkipWhitespaceAndComments();
-        if (m_pos >= m_text.size())
-            return false;
-
-        const char c = m_text[m_pos];
-        if (c == '{' || c == '}')
+        for (;;)
         {
-            out.assign(1, c);
+            SkipWhitespaceAndComments();
+            if (m_pos >= m_text.size())
+                return false;
+
+            const char c = m_text[m_pos];
+            if (c == '{' || c == '}')
+            {
+                out.assign(1, c);
+                wasQuoted = false;
+                ++m_pos;
+                return true;
+            }
+
+            if (c == '"')
+            {
+                wasQuoted = true;
+                ++m_pos;
+                out.clear();
+                while (m_pos < m_text.size())
+                {
+                    const char ch = m_text[m_pos++];
+                    if (ch == '\\' && m_pos < m_text.size())
+                    {
+                        const char esc = m_text[m_pos++];
+                        if (esc == 'n') out.push_back('\n');
+                        else if (esc == 't') out.push_back('\t');
+                        else out.push_back(esc);
+                    }
+                    else if (ch == '"')
+                    {
+                        return true;
+                    }
+                    else
+                    {
+                        out.push_back(ch);
+                    }
+                }
+                return true;
+            }
+
             wasQuoted = false;
-            ++m_pos;
-            return true;
-        }
-
-        if (c == '"')
-        {
-            wasQuoted = true;
-            ++m_pos;
             out.clear();
             while (m_pos < m_text.size())
             {
-                const char ch = m_text[m_pos++];
-                if (ch == '\\' && m_pos < m_text.size())
-                {
-                    const char esc = m_text[m_pos++];
-                    if (esc == 'n') out.push_back('\n');
-                    else if (esc == 't') out.push_back('\t');
-                    else out.push_back(esc);
-                }
-                else if (ch == '"')
-                {
-                    return true;
-                }
-                else
-                {
-                    out.push_back(ch);
-                }
+                const char ch = m_text[m_pos];
+                if (std::isspace(static_cast<unsigned char>(ch)) || ch == '{' || ch == '}' || ch == '"')
+                    break;
+                if (ch == '/' && m_pos + 1 < m_text.size() && m_text[m_pos + 1] == '/')
+                    break;
+                out.push_back(ch);
+                ++m_pos;
             }
+            if (out.empty())
+                return false;
+            // Skip Valve VDF platform conditional tags like [$WIN32], [!$OSX] so they never desync key/value pairs.
+            if (out.size() >= 2 && out.front() == '[' && out.back() == ']')
+                continue;
             return true;
         }
-
-        wasQuoted = false;
-        out.clear();
-        while (m_pos < m_text.size())
-        {
-            const char ch = m_text[m_pos];
-            if (std::isspace(static_cast<unsigned char>(ch)) || ch == '{' || ch == '}' || ch == '"')
-                break;
-            if (ch == '/' && m_pos + 1 < m_text.size() && m_text[m_pos + 1] == '/')
-                break;
-            out.push_back(ch);
-            ++m_pos;
-        }
-        return !out.empty();
     }
 
 private:
@@ -258,21 +319,28 @@ std::string EconCatalog::DecodeFileBytesToUtf8(const std::string& rawBytes)
         return rawBytes.substr(3);
     }
 
-    // UTF-16LE BOM -> UTF-8
-    if (rawBytes.size() >= 2 &&
-        static_cast<unsigned char>(rawBytes[0]) == 0xFF &&
-        static_cast<unsigned char>(rawBytes[1]) == 0xFE)
+    // UTF-16LE / UTF-16BE BOM -> UTF-8
+    const bool isUtf16Le = rawBytes.size() >= 2 &&
+                           static_cast<unsigned char>(rawBytes[0]) == 0xFF &&
+                           static_cast<unsigned char>(rawBytes[1]) == 0xFE;
+    const bool isUtf16Be = rawBytes.size() >= 2 &&
+                           static_cast<unsigned char>(rawBytes[0]) == 0xFE &&
+                           static_cast<unsigned char>(rawBytes[1]) == 0xFF;
+    if (isUtf16Le || isUtf16Be)
     {
+        auto readUnit = [&](size_t idx) -> uint32_t {
+            const uint32_t b0 = static_cast<unsigned char>(rawBytes[idx]);
+            const uint32_t b1 = static_cast<unsigned char>(rawBytes[idx + 1]);
+            return isUtf16Le ? (b0 | (b1 << 8)) : ((b0 << 8) | b1);
+        };
         std::string utf8;
         utf8.reserve(rawBytes.size());
         for (size_t i = 2; i + 1 < rawBytes.size(); i += 2)
         {
-            uint32_t cp = static_cast<unsigned char>(rawBytes[i]) |
-                          (static_cast<unsigned char>(rawBytes[i + 1]) << 8);
+            uint32_t cp = readUnit(i);
             if (cp >= 0xD800 && cp <= 0xDBFF && i + 3 < rawBytes.size())
             {
-                uint32_t low = static_cast<unsigned char>(rawBytes[i + 2]) |
-                               (static_cast<unsigned char>(rawBytes[i + 3]) << 8);
+                const uint32_t low = readUnit(i + 2);
                 if (low >= 0xDC00 && low <= 0xDFFF)
                 {
                     cp = 0x10000 + (((cp - 0xD800) << 10) | (low - 0xDC00));
@@ -404,7 +472,7 @@ std::string EconCatalog::ClassifyWeaponGroup(std::string_view designerName)
     const std::string w = ToLower(designerName);
     if (w == "weapon_deagle" || w == "weapon_elite" || w == "weapon_fiveseven" || w == "weapon_glock" ||
         w == "weapon_hkp2000" || w == "weapon_p250" || w == "weapon_tec9" || w == "weapon_usp_silencer" ||
-        w == "weapon_cz75a" || w == "weapon_revolver")
+        w == "weapon_cz75a" || w == "weapon_revolver" || w == "weapon_taser")
         return "pistols";
     if (w == "weapon_mac10" || w == "weapon_mp9" || w == "weapon_mp7" || w == "weapon_mp5sd" ||
         w == "weapon_ump45" || w == "weapon_p90" || w == "weapon_bizon")
@@ -511,6 +579,15 @@ void EconCatalog::LoadBuiltinDefaults()
     };
 
     RebuildLookups();
+
+    for (auto& pk : m_paintKits)
+    {
+        for (uint16_t defIdx : pk.compatibleWeapons)
+        {
+            if (const auto* w = FindWeaponByDefIndex(defIdx); w && !w->designerName.empty())
+                pk.iconKeyByWeapon[defIdx] = "default_generated/" + ToLower(w->designerName) + "_" + ToLower(pk.internalName) + "_light";
+        }
+    }
 }
 
 bool EconCatalog::ParseLocalizationText(std::string_view text, std::string_view langKey)
@@ -670,6 +747,9 @@ bool EconCatalog::ParseItemsGameText(std::string_view text)
     } curMusic;
 
     std::unordered_map<std::string, std::string> paintRarities;
+    std::unordered_map<std::string, std::string> lootListRarityHints;
+    std::unordered_set<std::string> referencedPaintNames;
+    std::vector<std::pair<std::string, std::string>> itemPaintPairs;
     std::vector<std::string> iconPaths;
     std::unordered_map<std::string, std::string> charmBaseByIdName;
 
@@ -726,15 +806,29 @@ bool EconCatalog::ParseItemsGameText(std::string_view text)
     };
 
     auto hasPrefabToken = [&](const std::string& prefabField, std::string_view targetToken) -> bool {
-        size_t i = 0;
-        while (i < prefabField.size())
+        std::vector<std::string> queue;
+        auto pushTokens = [&](const std::string& raw) {
+            size_t i = 0;
+            while (i < raw.size())
+            {
+                while (i < raw.size() && std::isspace(static_cast<unsigned char>(raw[i]))) ++i;
+                size_t j = i;
+                while (j < raw.size() && !std::isspace(static_cast<unsigned char>(raw[j]))) ++j;
+                if (j > i) queue.push_back(ToLower(raw.substr(i, j - i)));
+                i = j;
+            }
+        };
+        pushTokens(prefabField);
+        std::unordered_set<std::string> visited;
+        for (size_t idx = 0; idx < queue.size() && idx < 24; ++idx)
         {
-            while (i < prefabField.size() && std::isspace(static_cast<unsigned char>(prefabField[i]))) ++i;
-            size_t j = i;
-            while (j < prefabField.size() && !std::isspace(static_cast<unsigned char>(prefabField[j]))) ++j;
-            if (j > i && ToLower(prefabField.substr(i, j - i)) == targetToken)
+            const std::string cur = queue[idx];
+            if (cur == targetToken)
                 return true;
-            i = j;
+            if (!visited.insert(cur).second) continue;
+            auto it = prefabs.find(cur);
+            if (it != prefabs.end() && !it->second.prefab.empty())
+                pushTokens(it->second.prefab);
         }
         return false;
     };
@@ -1110,24 +1204,68 @@ bool EconCatalog::ParseItemsGameText(std::string_view text)
                 if (k == "icon_path")
                     iconPaths.push_back(tok);
             }
+            else if ((stack.size() == 4 && stack[1] == "item_sets" && stack[3] == "items") ||
+                     (stack.size() == 3 && (stack[1] == "client_loot_lists" || stack[1] == "loot_lists")))
+            {
+                if (!k.empty() && k.front() == '[')
+                {
+                    const auto rb = k.find(']');
+                    if (rb != std::string::npos && rb > 1 && rb + 1 < k.size())
+                    {
+                        const std::string paintName = k.substr(1, rb - 1);
+                        const std::string weaponName = k.substr(rb + 1);
+                        itemPaintPairs.emplace_back(weaponName, paintName);
+                        referencedPaintNames.insert(paintName);
+                        if (stack.size() >= 3 && lootListRarityHints.find(paintName) == lootListRarityHints.end())
+                        {
+                            const std::string hint = InferRarityFromListName(stack[2]);
+                            if (!hint.empty())
+                                lootListRarityHints[paintName] = hint;
+                        }
+                    }
+                }
+            }
         }
     }
 
     // Two-pass paint_kits resolution: paint_kits_rarity appears AFTER paint_kits in items_game.txt.
-    // Skip any paint kit that has neither an entry in paint_kits_rarity nor an inline rarity.
+    // Keep paintkits that have an explicit rarity (inline or paint_kits_rarity) OR are referenced
+    // in item_sets / client_loot_lists. Skip unreleased/internal paintkits with neither.
     for (const auto& pp : pendingPaints)
     {
         const std::string lowName = ToLower(pp.name);
         auto itR = paintRarities.find(lowName);
-        const std::string rStr = !pp.inlineRarity.empty() ? pp.inlineRarity : (itR != paintRarities.end() ? itR->second : "");
+        std::string rStr = !pp.inlineRarity.empty() ? pp.inlineRarity : (itR != paintRarities.end() ? itR->second : "");
+        if (rStr.empty() && referencedPaintNames.count(lowName) > 0)
+        {
+            if (auto itH = lootListRarityHints.find(lowName); itH != lootListRarityHints.end())
+                rStr = itH->second;
+            else
+                rStr = (pp.id >= 10000) ? "immortal" : "rare";
+        }
         if (rStr.empty())
             continue;
-        const std::string disp = ResolveToken(pp.tag.empty() ? pp.name : pp.tag);
+        const std::string disp = FormatPaintDisplayName(pp.name, ResolveToken(pp.tag.empty() ? pp.name : pp.tag));
         parsedPaints.push_back({
             pp.id, pp.name, disp,
             ParseRarity(rStr), pp.wearMin, pp.wearMax, pp.useLegacyModel,
             {}, {}
         });
+    }
+
+    // Safety fallback if a minimal/custom items_game.txt omitted paint_kits_rarity altogether
+    if (parsedPaints.empty() && !pendingPaints.empty())
+    {
+        for (const auto& pp : pendingPaints)
+        {
+            const std::string disp = FormatPaintDisplayName(pp.name, ResolveToken(pp.tag.empty() ? pp.name : pp.tag));
+            parsedPaints.push_back({
+                pp.id, pp.name, disp,
+                pp.id >= 10000 ? EconRarity::Immortal : EconRarity::Rare,
+                pp.wearMin, pp.wearMax, pp.useLegacyModel,
+                {}, {}
+            });
+        }
     }
 
     if (parsedWeapons.empty() && parsedPaints.empty())
@@ -1196,7 +1334,46 @@ bool EconCatalog::ParseItemsGameText(std::string_view text)
 
     RebuildLookups();
 
-    // Link paintkits & icon keys to weapons/knives/gloves from alternate_icons2 (longest designer name first!)
+    // 1. Link weapon/knife/glove <-> paintkit compatibility from item_sets, client_loot_lists & loot_lists.
+    //    This is the authoritative source in CS2 items_game.txt (works even on dedicated servers
+    //    that do not ship client panorama/images/econ/default_generated VPK textures).
+    if (!itemPaintPairs.empty() && !m_paintKits.empty() && !m_defByDesignerName.empty())
+    {
+        std::unordered_map<std::string, std::vector<size_t>> paintsByInternal;
+        paintsByInternal.reserve(m_paintKits.size());
+        for (size_t i = 0; i < m_paintKits.size(); ++i)
+            paintsByInternal[ToLower(m_paintKits[i].internalName)].push_back(i);
+
+        for (const auto& [wName, pName] : itemPaintPairs)
+        {
+            auto itW = m_defByDesignerName.find(wName);
+            if (itW == m_defByDesignerName.end())
+                continue;
+            auto itP = paintsByInternal.find(pName);
+            if (itP == paintsByInternal.end())
+                continue;
+
+            const uint16_t defIdx = itW->second;
+            const auto* wDef = FindWeaponByDefIndex(defIdx);
+            const bool isGlove = wDef && wDef->isGlove;
+            const std::string iconKey = "default_generated/" + wName + "_" + pName + "_light";
+
+            for (size_t idx : itP->second)
+            {
+                auto& pk = m_paintKits[idx];
+                if (isGlove && pk.id < 10000)
+                    continue;
+                if (!isGlove && pk.id >= 10000)
+                    continue;
+                if (std::find(pk.compatibleWeapons.begin(), pk.compatibleWeapons.end(), defIdx) == pk.compatibleWeapons.end())
+                    pk.compatibleWeapons.push_back(defIdx);
+                if (pk.iconKeyByWeapon.find(defIdx) == pk.iconKeyByWeapon.end())
+                    pk.iconKeyByWeapon[defIdx] = iconKey;
+            }
+        }
+    }
+
+    // 2. Also link paintkits & icon keys from alternate_icons2 (longest designer name first!)
     if (!iconPaths.empty())
     {
         IndexDefaultGeneratedIcons(iconPaths);
@@ -1493,6 +1670,11 @@ std::vector<const CatalogPaintKit*> EconCatalog::GetPaintsForWeapon(uint16_t def
     if (!exact.empty() || !includeAllFallback)
         return exact;
 
+    return GetAllPaintsForWeapon(defIndex);
+}
+
+std::vector<const CatalogPaintKit*> EconCatalog::GetAllPaintsForWeapon(uint16_t defIndex) const
+{
     const auto* w = FindWeaponByDefIndex(defIndex);
     const bool isGlove = w && w->isGlove;
 
@@ -1507,6 +1689,34 @@ std::vector<const CatalogPaintKit*> EconCatalog::GetPaintsForWeapon(uint16_t def
         all.push_back(&pk);
     }
     return all;
+}
+
+bool EconCatalog::IsPaintCompatibleWithWeapon(uint16_t defIndex, int32_t paintKit) const
+{
+    if (paintKit <= 0)
+        return true;
+    const auto* pk = FindPaintKit(paintKit);
+    if (!pk)
+        return false;
+    return std::find(pk->compatibleWeapons.begin(), pk->compatibleWeapons.end(), defIndex) != pk->compatibleWeapons.end();
+}
+
+bool EconCatalog::HasAnyPaintCompatibility() const
+{
+    for (const auto& pk : m_paintKits)
+    {
+        if (!pk.compatibleWeapons.empty())
+            return true;
+    }
+    return false;
+}
+
+size_t EconCatalog::CountCompatiblePaintLinks() const
+{
+    size_t total = 0;
+    for (const auto& pk : m_paintKits)
+        total += pk.compatibleWeapons.size();
+    return total;
 }
 
 std::vector<std::string> EconCatalog::GetAllWorkshopModelPaths() const
@@ -1572,6 +1782,31 @@ std::string EconCatalog::GetWeaponSkinIconClass(uint16_t defIndex, int32_t paint
     {
         if (auto it = pk->iconKeyByWeapon.find(defIndex); it != pk->iconKeyByWeapon.end())
             return ComputeEconCssClass(it->second);
+
+        // For cross-weapon/unmatched combinations (e.g. Karambit | Asiimov in Full Catalog mode),
+        // prefer an existing official CS2 render for that paintkit so the card displays the skin's
+        // real artwork from econ_thumbs.vcss_c rather than a blank missing-class image.
+        for (uint16_t compatDef : pk->compatibleWeapons)
+        {
+            if (auto it = pk->iconKeyByWeapon.find(compatDef); it != pk->iconKeyByWeapon.end())
+                return ComputeEconCssClass(it->second);
+        }
+        if (!pk->iconKeyByWeapon.empty())
+        {
+            uint16_t bestDef = 0xFFFF;
+            const std::string* bestKey = nullptr;
+            for (const auto& [d, k] : pk->iconKeyByWeapon)
+            {
+                if (!bestKey || d < bestDef)
+                {
+                    bestDef = d;
+                    bestKey = &k;
+                }
+            }
+            if (bestKey)
+                return ComputeEconCssClass(*bestKey);
+        }
+
         if (allowSyntheticFallback)
         {
             if (const auto* w = FindWeaponByDefIndex(defIndex); w && !w->designerName.empty())
