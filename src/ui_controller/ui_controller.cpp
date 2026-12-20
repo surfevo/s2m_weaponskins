@@ -304,6 +304,19 @@ void UiController::Initialize(ConfigManager* config,
 
 void UiController::PrewarmPlayerHuds()
 {
+    FlushRetiredHtmlMenus();
+
+    if (!g_pSource2ModEntities || !g_pSource2ModEntities->GetGameRules())
+    {
+        m_mapReadyFrames = 0;
+        return;
+    }
+    if (m_mapReadyFrames < 2)
+    {
+        ++m_mapReadyFrames;
+        return;
+    }
+
     // Spawn each human player's armory layout ahead of time (one per pass), so
     // the client has the panel loaded before the first !ws and the expensive
     // first-use work (entity spawn + CCSCustomHudLayoutState signature lookups)
@@ -315,10 +328,7 @@ void UiController::PrewarmPlayerHuds()
     if (!m_config || m_config->Config().studio.defaultUiMode != UiMode::Panorama)
         return;
     CGlobalVars* gv = g_pSource2ModAPI ? g_pSource2ModAPI->GetGlobalVars() : nullptr;
-    if (!g_pSource2ModEntities || !g_pSource2ModEntities->GetGameRules() || !gv)
-        return;
-
-    const int maxClients = std::min<int>(static_cast<int>(gv->maxClients), 64);
+    const int maxClients = (gv && gv->maxClients > 0) ? std::min<int>(static_cast<int>(gv->maxClients), 64) : 64;
     for (int i = 0; i < maxClients; ++i)
     {
         if (m_playerHuds[i].layout.Get())
@@ -326,6 +336,11 @@ void UiController::PrewarmPlayerHuds()
         auto* p = CBasePlayerController::FromSlot(i);
         if (!p || p->IsBot() || !p->IsConnected() || p->GetSteamID() == 0)
             continue;
+        if (m_storage)
+        {
+            if (auto* st = m_storage->GetPlayerState(p->GetSteamID()); st && st->preferredUiMode == UiMode::Html)
+                continue;
+        }
         EnsurePlayerHud(p);
         return; // at most one spawn per pass
     }
@@ -355,13 +370,20 @@ void UiController::Shutdown()
         DestroyPlayerHud(i);
     if (g_pSource2ModMenus)
     {
-        for (const auto& m : m_activeHtmlMenus)
+        for (auto& m : m_playerHtmlMenus)
+        {
+            if (m)
+                g_pSource2ModMenus->CloseMenu(m.get());
+        }
+        for (auto& m : m_retiredHtmlMenus)
         {
             if (m)
                 g_pSource2ModMenus->CloseMenu(m.get());
         }
     }
-    m_activeHtmlMenus.clear();
+    for (auto& m : m_playerHtmlMenus)
+        m.reset();
+    m_retiredHtmlMenus.clear();
 }
 
 void UiController::OnAllPluginsLoaded()
@@ -369,8 +391,18 @@ void UiController::OnAllPluginsLoaded()
     if (!g_pSource2ModAPI) return;
     int ret = SOURCE2MOD_IFACE_FAILED;
     GET_SOURCE2MOD_IFACE(m_customHudMgr, ICustomhudManager, CUSTOMHUD_MANAGER_INTERFACE_VERSION, ret, &m_customHudMgrPluginId);
-    if (ret != SOURCE2MOD_IFACE_OK)
+    if (ret != SOURCE2MOD_IFACE_OK || !m_customHudMgr)
+    {
         m_customHudMgr = nullptr;
+        m_customHudMgrPluginId = 0;
+        SOURCE2MOD_LOG("CustomhudManager_s2m (%s) bulunamadi; bildirimler chat uzerinden gonderilecek (menuler yerel HTML/Armory ile calisir).\n",
+                       CUSTOMHUD_MANAGER_INTERFACE_VERSION);
+    }
+    else
+    {
+        SOURCE2MOD_LOG("CustomhudManager_s2m (%s) baglandi (pluginId=%d).\n",
+                       CUSTOMHUD_MANAGER_INTERFACE_VERSION, m_customHudMgrPluginId);
+    }
 }
 
 void UiController::OnPluginUnload(PluginId id)
@@ -386,17 +418,60 @@ void UiController::OnLevelInit()
 {
     for (auto& slot : m_playerHuds)
         slot = {};
+    for (auto& m : m_playerHtmlMenus)
+        m.reset();
+    m_retiredHtmlMenus.clear();
+    m_sentPanoramaHint.fill(false);
+    m_prewarmFrame = 0;
+    m_mapReadyFrames = 0;
+    if (m_storage)
+    {
+        for (const auto& [_, st] : m_storage->AllStates())
+        {
+            if (!st) continue;
+            st->ui.open = false;
+            st->ui.activeMusicTrack = -1;
+            st->pendingPrompt = PendingChatPrompt::None;
+        }
+    }
 }
 
 void UiController::OnLevelShutdown()
 {
     for (int i = 0; i < 64; ++i)
         DestroyPlayerHud(i);
+    if (g_pSource2ModMenus)
+    {
+        for (auto& m : m_playerHtmlMenus)
+        {
+            if (m)
+                g_pSource2ModMenus->CloseMenu(m.get());
+        }
+        for (auto& m : m_retiredHtmlMenus)
+        {
+            if (m)
+                g_pSource2ModMenus->CloseMenu(m.get());
+        }
+    }
+    for (auto& m : m_playerHtmlMenus)
+        m.reset();
+    m_retiredHtmlMenus.clear();
 }
 
 void UiController::OnClientDisconnect(CPlayerSlot slot)
 {
-    DestroyPlayerHud(slot.Get());
+    const int idx = slot.Get();
+    DestroyPlayerHud(idx);
+    if (idx >= 0 && idx < 64)
+    {
+        m_sentPanoramaHint[idx] = false;
+        if (m_playerHtmlMenus[idx])
+        {
+            if (g_pSource2ModMenus)
+                g_pSource2ModMenus->CloseMenu(m_playerHtmlMenus[idx].get());
+            m_playerHtmlMenus[idx].reset();
+        }
+    }
 }
 
 bool UiController::IsCatalogWeaponDef(uint16_t defIndex) const
@@ -420,7 +495,8 @@ void UiController::DestroyPlayerHud(int slotIdx)
         SetHudClass(hs, lay, "armory_root", "show", false, p);
         if (p)
             lay->SetInputCaptureEnabled(false, p);
-        lay->UnhookClicks();
+        if (g_pSource2ModCustomHud)
+            lay->UnhookClicks();
         lay->Remove();
     }
     hs = {};
@@ -428,8 +504,16 @@ void UiController::DestroyPlayerHud(int slotIdx)
 
 CCSCustomHudLayout* UiController::EnsurePlayerHud(CCSPlayerController* player)
 {
-    if (!player || !g_pSource2ModEntities || !g_pSource2ModEntities->GetGameRules() || !g_pSource2ModTransmit)
+    if (!player)
         return nullptr;
+    if (!g_pSource2ModEntities || !g_pSource2ModEntities->GetGameRules())
+    {
+        SOURCE2MOD_LOG("UYARI: Armory HUD olusturulamadi (Entities=%p, GameRules=%p, slot=%d); HTML menuye dusuluyor.\n",
+                       static_cast<void*>(g_pSource2ModEntities),
+                       g_pSource2ModEntities ? static_cast<void*>(g_pSource2ModEntities->GetGameRules()) : nullptr,
+                       player->GetSlot());
+        return nullptr;
+    }
 
     const int idx = player->GetSlot();
     if (idx < 0 || idx >= 64) return nullptr;
@@ -443,7 +527,8 @@ CCSCustomHudLayout* UiController::EnsurePlayerHud(CCSPlayerController* player)
         const SoundGuid keepGuid = hs.activeMusicGuid;
         SetHudClass(hs, existing, "armory_root", "show", false, player);
         existing->SetInputCaptureEnabled(false, player);
-        existing->UnhookClicks();
+        if (g_pSource2ModCustomHud)
+            existing->UnhookClicks();
         existing->Remove();
         hs = {};
         hs.activeMusicGuid = keepGuid;
@@ -459,11 +544,39 @@ CCSCustomHudLayout* UiController::EnsurePlayerHud(CCSPlayerController* player)
         return nullptr;
     }
 
-    lay->HookClick([this](CCSPlayerController* p, CCSCustomHudLayout*, const char* panelId) {
-        HandleHudClick(p, panelId);
-    });
-    g_pSource2ModTransmit->HookEntity(lay, false);
-    g_pSource2ModTransmit->SetVisible(lay, player->GetPlayerSlot(), true);
+    if (g_pSource2ModCustomHud)
+    {
+        lay->HookClick([this](CCSPlayerController* p, CCSCustomHudLayout*, const char* panelId) {
+            HandleHudClick(p, panelId);
+        });
+    }
+    else if (!m_loggedMissingCustomHud)
+    {
+        m_loggedMissingCustomHud = true;
+        SOURCE2MOD_LOG("UYARI: ISource2ModCustomHud kullanilamiyor; Panorama tiklamalari calismayacak (HTML menu etkilenmez).\n");
+    }
+
+    if (g_pSource2ModTransmit)
+    {
+        if (g_pSource2ModTransmit->HookEntity(lay, false))
+        {
+            if (!g_pSource2ModTransmit->SetVisible(lay, player->GetPlayerSlot(), true))
+            {
+                SOURCE2MOD_LOG("UYARI: SetVisible basarisiz (slot %d); transmit hook kaldiriliyor.\n", idx);
+                g_pSource2ModTransmit->UnhookEntity(lay);
+            }
+        }
+        else
+        {
+            SOURCE2MOD_LOG("UYARI: HookEntity basarisiz (slot %d, ent=%d); layout transmit filtresi olmadan kullanilacak.\n",
+                           idx, lay->GetIndex());
+        }
+    }
+    else if (!m_loggedMissingTransmit)
+    {
+        m_loggedMissingTransmit = true;
+        SOURCE2MOD_LOG("UYARI: ISource2ModTransmit kullanilamiyor; layout kisiye ozel state ile acilacak.\n");
+    }
 
     hs.layout = lay->GetHandle();
     // Warm the SDK's lazy CCSCustomHudLayoutState signature lookups here (normally
@@ -837,31 +950,45 @@ void UiController::ToggleActiveItemFavorite(CCSPlayerController* player, PlayerS
 
 bool UiController::OpenStudio(CCSPlayerController* player, SkinCategory cat)
 {
-    if (!player || player->IsBot() || !m_storage || !m_config)
+    if (!player || player->IsBot())
         return false;
+    if (!m_storage || !m_config)
+    {
+        SOURCE2MOD_LOG("HATA: OpenStudio basarisiz (storage=%p, config=%p, slot=%d).\n",
+                       static_cast<void*>(m_storage), static_cast<void*>(m_config), player->GetSlot());
+        player->PrintToChat("[S2M Skins] Eklenti hazir degil (storage/config eksik). Sunucu konsolunu kontrol edin.");
+        return false;
+    }
 
     const uint64_t steamId = player->GetSteamID();
-    if (steamId == 0) return false;
+    if (steamId == 0)
+    {
+        SOURCE2MOD_LOG("UYARI: OpenStudio engellendi; oyuncunun SteamID degeri 0 (slot=%d, isim=%s).\n",
+                       player->GetSlot(), player->GetPlayerName() ? player->GetPlayerName() : "?");
+        player->PrintToChat("[S2M Skins] SteamID henuz dogrulanmadi; birkac saniye bekleyip tekrar deneyin.");
+        return false;
+    }
 
     auto& state = m_storage->GetOrCreatePlayerState(steamId, player->GetSlot(), m_config->Config().studio.defaultUiMode);
+    state.pendingPrompt = PendingChatPrompt::None;
 
     if (state.preferredUiMode == UiMode::Html)
     {
-        if (cat == SkinCategory::Weapons)
-            OpenHtmlHub(player);
-        else
-            OpenHtmlCategory(player, cat, false);
-        return true;
+        return (cat == SkinCategory::Weapons)
+                   ? OpenHtmlHub(player)
+                   : OpenHtmlCategory(player, cat, false);
     }
 
     CCSCustomHudLayout* lay = EnsurePlayerHud(player);
     if (!lay)
     {
-        if (cat == SkinCategory::Weapons)
-            OpenHtmlHub(player);
-        else
-            OpenHtmlCategory(player, cat, false);
-        return true;
+        SOURCE2MOD_LOG("BILGI: Panorama Armory acilamadi (slot=%d); HTML menuye dusuluyor.\n", player->GetSlot());
+        const bool ok = (cat == SkinCategory::Weapons)
+                            ? OpenHtmlHub(player)
+                            : OpenHtmlCategory(player, cat, false);
+        if (ok)
+            player->PrintToChat("[S2M Skins] Panorama Armory su anda kullanilamiyor; klasik menu acildi.");
+        return ok;
     }
 
     state.ui.open = true;
@@ -914,6 +1041,11 @@ bool UiController::OpenStudio(CCSPlayerController* player, SkinCategory cat)
     if (hudSlot >= 0 && hudSlot < 64)
         SetHudClass(m_playerHuds[hudSlot], lay, "armory_root", "show", true, player);
     lay->SetInputCaptureEnabled(true, player);
+    if (hudSlot >= 0 && hudSlot < 64 && !m_sentPanoramaHint[hudSlot])
+    {
+        m_sentPanoramaHint[hudSlot] = true;
+        player->PrintToChat("[S2M Skins] Panorama Armory acildi. Ekranda gorunmuyorsa '!ws html' veya '!ws kapat' yazin.");
+    }
     return true;
 }
 
@@ -2655,16 +2787,33 @@ void UiController::HandleHudClick(CCSPlayerController* player, const char* panel
     SyncStudioHud(player, *state);
 }
 
-CenterHtmlMenu* UiController::StoreHtmlMenu(std::unique_ptr<CenterHtmlMenu> menu)
+void UiController::FlushRetiredHtmlMenus()
+{
+    if (m_retiredHtmlMenus.empty())
+        return;
+    // Called from GameFrame (outside any menu option callback), so old menu
+    // objects and their OnSelect lambdas are guaranteed to be done executing.
+    m_retiredHtmlMenus.clear();
+}
+
+CenterHtmlMenu* UiController::StoreHtmlMenu(CCSPlayerController* player, std::unique_ptr<CenterHtmlMenu> menu)
 {
     CenterHtmlMenu* raw = menu.get();
-    m_activeHtmlMenus.push_back(std::move(menu));
-    if (m_activeHtmlMenus.size() > 64)
+    const int slot = player ? player->GetSlot() : -1;
+    if (slot >= 0 && slot < 64)
     {
-        if (g_pSource2ModMenus && m_activeHtmlMenus.front())
-            g_pSource2ModMenus->CloseMenu(m_activeHtmlMenus.front().get());
-        m_activeHtmlMenus.erase(m_activeHtmlMenus.begin());
+        if (m_playerHtmlMenus[slot])
+            m_retiredHtmlMenus.push_back(std::move(m_playerHtmlMenus[slot]));
+        m_playerHtmlMenus[slot] = std::move(menu);
     }
+    else
+    {
+        m_retiredHtmlMenus.push_back(std::move(menu));
+    }
+
+    // Safety cap if GameFrame hook is unavailable.
+    if (!m_hGameFrameHook && m_retiredHtmlMenus.size() > 64)
+        m_retiredHtmlMenus.erase(m_retiredHtmlMenus.begin());
     return raw;
 }
 
@@ -2779,10 +2928,24 @@ void UiController::OpenHtmlMenu(CCSPlayerController* player, SkinCategory cat)
     OpenHtmlCategory(player, cat, false);
 }
 
-void UiController::OpenHtmlHub(CCSPlayerController* player)
+bool UiController::OpenHtmlHub(CCSPlayerController* player)
 {
-    if (!player || !g_pSource2ModMenus || !m_storage) return;
-    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
+    if (!player || player->IsBot())
+        return false;
+    if (!g_pSource2ModMenus || !m_storage)
+    {
+        SOURCE2MOD_LOG("HATA: OpenHtmlHub basarisiz (Menus=%p, Storage=%p, slot=%d).\n",
+                       static_cast<void*>(g_pSource2ModMenus), static_cast<void*>(m_storage), player->GetSlot());
+        player->PrintToChat("[S2M Skins] Menu sistemi kullanilamiyor (ISource2ModMenus/Storage eksik).");
+        return false;
+    }
+    if (player->GetSteamID() == 0)
+    {
+        SOURCE2MOD_LOG("UYARI: OpenHtmlHub engellendi; SteamID 0 (slot=%d).\n", player->GetSlot());
+        player->PrintToChat("[S2M Skins] SteamID henuz dogrulanmadi; birkac saniye bekleyip tekrar deneyin.");
+        return false;
+    }
+    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Html;
     auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), defMode);
     state.ui.drillLevel = 0;
     LoadDraftFromProfile(player, state);
@@ -2829,23 +2992,41 @@ void UiController::OpenHtmlHub(CCSPlayerController* player)
     });
     menu->AddMenuOption("Panorama Armory (!ws panorama)", [this](CCSPlayerController* p, ChatMenuOption&) {
         if (!p || !m_storage) return;
-        const UiMode dm = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
+        const UiMode dm = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Html;
         auto& st = m_storage->GetOrCreatePlayerState(p->GetSteamID(), p->GetSlot(), dm);
         st.preferredUiMode = UiMode::Panorama;
         st.dirty = true;
         if (g_pSource2ModMenus)
             g_pSource2ModMenus->CloseActiveMenu(p);
-        OpenStudio(p, SkinCategory::Weapons);
-        p->PrintToChat("[S2M Skins] Panorama Armory acildi (gorunmuyorsa '!ws html' veya '!ws kapat' yazin).");
+        const int slotIdx = p->GetSlot();
+        if (slotIdx >= 0 && slotIdx < 64)
+            m_sentPanoramaHint[slotIdx] = false;
+        if (!OpenStudio(p, SkinCategory::Weapons))
+            p->PrintToChat("[S2M Skins] Panorama Armory acilamadi; '!ws html' kullanin.");
     });
 
-    g_pSource2ModMenus->OpenCenterHtmlMenu(player, StoreHtmlMenu(std::move(menu)));
+    g_pSource2ModMenus->OpenCenterHtmlMenu(player, StoreHtmlMenu(player, std::move(menu)));
+    return true;
 }
 
-void UiController::OpenHtmlCategory(CCSPlayerController* player, SkinCategory cat, bool preserveDrill)
+bool UiController::OpenHtmlCategory(CCSPlayerController* player, SkinCategory cat, bool preserveDrill)
 {
-    if (!player || !g_pSource2ModMenus || !m_storage) return;
-    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
+    if (!player || player->IsBot())
+        return false;
+    if (!g_pSource2ModMenus || !m_storage)
+    {
+        SOURCE2MOD_LOG("HATA: OpenHtmlCategory basarisiz (Menus=%p, Storage=%p, slot=%d).\n",
+                       static_cast<void*>(g_pSource2ModMenus), static_cast<void*>(m_storage), player->GetSlot());
+        player->PrintToChat("[S2M Skins] Menu sistemi kullanilamiyor (ISource2ModMenus/Storage eksik).");
+        return false;
+    }
+    if (player->GetSteamID() == 0)
+    {
+        SOURCE2MOD_LOG("UYARI: OpenHtmlCategory engellendi; SteamID 0 (slot=%d).\n", player->GetSlot());
+        player->PrintToChat("[S2M Skins] SteamID henuz dogrulanmadi; birkac saniye bekleyip tekrar deneyin.");
+        return false;
+    }
+    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Html;
     auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), defMode);
     state.ui.category = cat;
     if (!preserveDrill)
@@ -2927,6 +3108,12 @@ void UiController::OpenHtmlCategory(CCSPlayerController* player, SkinCategory ca
     }
 
     const auto entries = BuildCatalogEntries(player, state);
+    if (entries.empty())
+    {
+        menu->AddText("Bu kategoride gosterilecek oge bulunamadi.");
+        SOURCE2MOD_LOG("UYARI: OpenHtmlCategory bos liste dondu (cat=%d, drill=%d, fullCatalog=%d, slot=%d).\n",
+                       static_cast<int>(cat), state.ui.drillLevel, state.ui.fullCatalog ? 1 : 0, player->GetSlot());
+    }
     for (const auto& e : entries)
     {
         std::string label = e.title + " | " + e.subtitle + (e.equipped ? " [TAKILI]" : "");
@@ -2947,13 +3134,24 @@ void UiController::OpenHtmlCategory(CCSPlayerController* player, SkinCategory ca
             opt.StayOnPage = true;
     }
 
-    g_pSource2ModMenus->OpenCenterHtmlMenu(player, StoreHtmlMenu(std::move(menu)));
+    g_pSource2ModMenus->OpenCenterHtmlMenu(player, StoreHtmlMenu(player, std::move(menu)));
+    return true;
 }
 
-void UiController::OpenHtmlSettings(CCSPlayerController* player)
+bool UiController::OpenHtmlSettings(CCSPlayerController* player)
 {
-    if (!player || !g_pSource2ModMenus || !m_storage) return;
-    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
+    if (!player || player->IsBot())
+        return false;
+    if (!g_pSource2ModMenus || !m_storage)
+    {
+        SOURCE2MOD_LOG("HATA: OpenHtmlSettings basarisiz (Menus=%p, Storage=%p, slot=%d).\n",
+                       static_cast<void*>(g_pSource2ModMenus), static_cast<void*>(m_storage), player->GetSlot());
+        player->PrintToChat("[S2M Skins] Menu sistemi kullanilamiyor (ISource2ModMenus/Storage eksik).");
+        return false;
+    }
+    if (player->GetSteamID() == 0)
+        return false;
+    const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Html;
     auto& state = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), defMode);
     LoadDraftFromProfile(player, state);
 
@@ -3048,7 +3246,8 @@ void UiController::OpenHtmlSettings(CCSPlayerController* player)
                             OpenHtmlSettings(p);
                         });
 
-    g_pSource2ModMenus->OpenCenterHtmlMenu(player, StoreHtmlMenu(std::move(menu)));
+    g_pSource2ModMenus->OpenCenterHtmlMenu(player, StoreHtmlMenu(player, std::move(menu)));
+    return true;
 }
 
 HookReturn<void> UiController::OnPlayerChat(PlayerChatContext& ctx, bool post)
@@ -3061,9 +3260,15 @@ HookReturn<void> UiController::OnPlayerChat(PlayerChatContext& ctx, bool post)
     if (!state || state->pendingPrompt == PendingChatPrompt::None)
         return Action::Ignore;
 
+    const std::string line(ctx.message);
+    if (!line.empty() && (line[0] == '!' || line[0] == '/'))
+    {
+        state->pendingPrompt = PendingChatPrompt::None;
+        return Action::Ignore;
+    }
+
     const PendingChatPrompt mode = state->pendingPrompt;
     state->pendingPrompt = PendingChatPrompt::None;
-    const std::string line(ctx.message);
     const std::string lowerLine = ToLowerAscii(line);
 
     if (lowerLine == "iptal" || lowerLine == "cancel")
@@ -3153,12 +3358,18 @@ HookReturn<void> UiController::OnPlayerChat(PlayerChatContext& ctx, bool post)
 
 void UiController::RegisterCommands()
 {
-    if (!g_pSource2ModCommands) return;
+    if (!g_pSource2ModCommands)
+    {
+        SOURCE2MOD_LOG("HATA: RegisterCommands basarisiz (g_pSource2ModCommands=null)!\n");
+        return;
+    }
 
+    int count = 0;
     auto bindStudio = [&](const char* cmd, SkinCategory cat) {
         g_pSource2ModCommands->RegisterConCommand(cmd, [this, cat](const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, bool) {
             CmdOpenStudio(ctx, args, cat);
         });
+        ++count;
     };
 
     bindStudio("ws", SkinCategory::Weapons);
@@ -3167,6 +3378,8 @@ void UiController::RegisterCommands()
     bindStudio("bicak", SkinCategory::Knives);
     bindStudio("gloves", SkinCategory::Gloves);
     bindStudio("eldiven", SkinCategory::Gloves);
+    bindStudio("agents", SkinCategory::Agents);
+    bindStudio("ajan", SkinCategory::Agents);
     bindStudio("sticker", SkinCategory::Stickers);
     bindStudio("charm", SkinCategory::Charms);
     bindStudio("music", SkinCategory::MusicKits);
@@ -3181,26 +3394,38 @@ void UiController::RegisterCommands()
     g_pSource2ModCommands->RegisterConCommand("copy", [this](const auto& c, const auto& a, bool) { CmdCopyPlayer(c, a); });
     g_pSource2ModCommands->RegisterConCommand("loadout", [this](const auto& c, const auto& a, bool) { CmdLoadout(c, a); });
     g_pSource2ModCommands->RegisterConCommand("shuffle", [this](const auto& c, const auto& a, bool) { CmdToggleShuffle(c, a); });
-    g_pSource2ModCommands->RegisterConCommand("agents", [this](const auto& c, const auto& a, bool) { CmdAgents(c, a); });
-    g_pSource2ModCommands->RegisterConCommand("ajan", [this](const auto& c, const auto& a, bool) { CmdAgents(c, a); });
     g_pSource2ModCommands->RegisterConCommand("wp", [this](const auto& c, const auto& a, bool) { CmdReloadMe(c, a); });
     g_pSource2ModCommands->RegisterConCommand("s2m_skins_reload", [this](const auto& c, const auto& a, bool) { CmdAdminReload(c, a); }, "s2m_skins.admin");
     g_pSource2ModCommands->RegisterConCommand("s2m_skins_catalog_stats", [this](const auto& c, const auto& a, bool) { CmdCatalogStats(c, a); }, "s2m_skins.admin");
+    count += 10;
+
+    SOURCE2MOD_LOG("Komutlar kaydedildi: %d adet (!ws, !skins, !knife, !gloves, !agents, !sticker, !charm, !music, !pin, !patch, !graffiti, vb.).\n", count);
 }
 
 void UiController::CmdOpenStudio(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, SkinCategory cat)
 {
     auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
-    if (!player) return;
+    if (!player)
+    {
+        REPLY_TO_COMMAND(ctx, "[S2M Skins] Bu komut yalnizca oyun icindeki oyuncular tarafindan kullanilabilir.");
+        return;
+    }
 
     if (args.ArgC() >= 2 && m_storage)
     {
         const std::string sub = ToLowerAscii(args.Arg(1));
         if (sub == "html" || sub == "menu")
         {
-            const UiMode dm = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
-            auto& st = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), dm);
+            const uint64_t sid = player->GetSteamID();
+            if (sid == 0)
+            {
+                player->PrintToChat("[S2M Skins] SteamID henuz dogrulanmadi; birkac saniye bekleyip tekrar deneyin.");
+                return;
+            }
+            const UiMode dm = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Html;
+            auto& st = m_storage->GetOrCreatePlayerState(sid, player->GetSlot(), dm);
             st.preferredUiMode = UiMode::Html;
+            st.pendingPrompt = PendingChatPrompt::None;
             st.dirty = true;
             CloseStudio(player);
             if (cat == SkinCategory::Weapons)
@@ -3211,14 +3436,24 @@ void UiController::CmdOpenStudio(const Source2ModCommandContext& ctx, const Sour
         }
         if (sub == "armory" || sub == "panorama" || sub == "studio" || sub == "hud")
         {
-            const UiMode dm = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
-            auto& st = m_storage->GetOrCreatePlayerState(player->GetSteamID(), player->GetSlot(), dm);
+            const uint64_t sid = player->GetSteamID();
+            if (sid == 0)
+            {
+                player->PrintToChat("[S2M Skins] SteamID henuz dogrulanmadi; birkac saniye bekleyip tekrar deneyin.");
+                return;
+            }
+            const UiMode dm = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Html;
+            auto& st = m_storage->GetOrCreatePlayerState(sid, player->GetSlot(), dm);
             st.preferredUiMode = UiMode::Panorama;
+            st.pendingPrompt = PendingChatPrompt::None;
             st.dirty = true;
             if (g_pSource2ModMenus)
                 g_pSource2ModMenus->CloseActiveMenu(player);
-            OpenStudio(player, cat);
-            player->PrintToChat("[S2M Skins] Panorama Armory acildi (gorunmuyorsa '!ws html' veya '!ws kapat' yazin).");
+            const int slotIdx = player->GetSlot();
+            if (slotIdx >= 0 && slotIdx < 64)
+                m_sentPanoramaHint[slotIdx] = false;
+            if (!OpenStudio(player, cat))
+                player->PrintToChat("[S2M Skins] Panorama Armory acilamadi; '!ws html' kullanin.");
             return;
         }
         if (sub == "close" || sub == "kapat")
@@ -3479,13 +3714,6 @@ void UiController::CmdToggleShuffle(const Source2ModCommandContext& ctx, const S
     NotifyToast(player, HudToastStyle::Info, "Shuffle", state->shuffleEnabled ? "Acik" : "Kapali");
 }
 
-void UiController::CmdAgents(const Source2ModCommandContext& ctx, const Source2ModCommandArgs&)
-{
-    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
-    if (!player) return;
-    OpenStudio(player, SkinCategory::Agents);
-}
-
 void UiController::CmdReloadMe(const Source2ModCommandContext& ctx, const Source2ModCommandArgs&)
 {
     auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
@@ -3518,20 +3746,19 @@ void UiController::CmdAdminReload(const Source2ModCommandContext& ctx, const Sou
     const std::string arg = args.Arg(1);
     if (arg == "all")
     {
-        if (CGlobalVars* gv = g_pSource2ModAPI ? g_pSource2ModAPI->GetGlobalVars() : nullptr)
+        CGlobalVars* gv = g_pSource2ModAPI ? g_pSource2ModAPI->GetGlobalVars() : nullptr;
+        const int maxClients = (gv && gv->maxClients > 0) ? std::min<int>(static_cast<int>(gv->maxClients), 64) : 64;
+        for (int i = 0; i < maxClients; ++i)
         {
-            for (int i = 0; i < gv->maxClients; ++i)
+            if (auto* p = CBasePlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
             {
-                if (auto* p = CBasePlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
-                {
-                    m_storage->LoadPlayerAsync(p->GetSteamID(), i, defMode, [this](uint64_t sid) {
-                        if (auto* pc = CBasePlayerController::FromSteamId(sid); pc && m_applier)
-                        {
-                            m_applier->ApplySpawnCosmetics(pc);
-                            m_applier->RefreshAllHeldWeapons(pc, true);
-                        }
-                    });
-                }
+                m_storage->LoadPlayerAsync(p->GetSteamID(), i, defMode, [this](uint64_t sid) {
+                    if (auto* pc = CBasePlayerController::FromSteamId(sid); pc && m_applier)
+                    {
+                        m_applier->ApplySpawnCosmetics(pc);
+                        m_applier->RefreshAllHeldWeapons(pc, true);
+                    }
+                });
             }
         }
         REPLY_TO_COMMAND(ctx, "[S2M Skins] Tum bagli oyuncular yenileniyor.");

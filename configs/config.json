@@ -13,7 +13,7 @@
     "layout": "s2m_weaponskins/armory",
     "smart_close_on_damage": true,
     "freeze_while_open": false,
-    "default_ui_mode": "panorama"
+    "default_ui_mode": "html"
   },
   "econ_languages": ["turkish", "english"],
   "items_game_path": "scripts/items/items_game.txt",

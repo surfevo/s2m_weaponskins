@@ -103,10 +103,11 @@ private:
     void ResetCurrentCategoryItem(CCSPlayerController* player, PlayerSkinState& state);
     void ToggleActiveItemFavorite(CCSPlayerController* player, PlayerSkinState& state);
 
-    void OpenHtmlHub(CCSPlayerController* player);
-    void OpenHtmlCategory(CCSPlayerController* player, SkinCategory cat, bool preserveDrill);
-    void OpenHtmlSettings(CCSPlayerController* player);
-    CenterHtmlMenu* StoreHtmlMenu(std::unique_ptr<CenterHtmlMenu> menu);
+    bool OpenHtmlHub(CCSPlayerController* player);
+    bool OpenHtmlCategory(CCSPlayerController* player, SkinCategory cat, bool preserveDrill);
+    bool OpenHtmlSettings(CCSPlayerController* player);
+    CenterHtmlMenu* StoreHtmlMenu(CCSPlayerController* player, std::unique_ptr<CenterHtmlMenu> menu);
+    void FlushRetiredHtmlMenus();
     bool ApplyDisplayEntry(CCSPlayerController* player, PlayerSkinState& state, const DisplayEntry& e);
 
     void SyncStudioHud(CCSPlayerController* player, PlayerSkinState& state);
@@ -130,7 +131,6 @@ private:
     void CmdCopyPlayer(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args);
     void CmdLoadout(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args);
     void CmdToggleShuffle(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args);
-    void CmdAgents(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args);
     void CmdReloadMe(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args);
     void CmdAdminReload(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args);
     void CmdCatalogStats(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args);
@@ -147,7 +147,12 @@ private:
     Source2ModHookId m_hTakeDamageHook = 0;
     Source2ModHookId m_hGameFrameHook = 0;
     int m_prewarmFrame = 0;
-    std::vector<std::unique_ptr<CenterHtmlMenu>> m_activeHtmlMenus;
+    int m_mapReadyFrames = 0;
+    bool m_loggedMissingTransmit = false;
+    bool m_loggedMissingCustomHud = false;
+    std::array<bool, 64> m_sentPanoramaHint{};
+    std::array<std::unique_ptr<CenterHtmlMenu>, 64> m_playerHtmlMenus{};
+    std::vector<std::unique_ptr<CenterHtmlMenu>> m_retiredHtmlMenus;
 };
 
 } // namespace s2m_weaponskins

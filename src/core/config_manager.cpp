@@ -27,6 +27,29 @@ std::string ToLowerAscii(std::string_view s)
     return out;
 }
 
+std::string NormalizeLayoutName(std::string raw)
+{
+    std::replace(raw.begin(), raw.end(), '\\', '/');
+    while (!raw.empty() && raw.front() == '/')
+        raw.erase(raw.begin());
+
+    const std::string lower = ToLowerAscii(raw);
+    if (lower.rfind("panorama/layout/custom_game/", 0) == 0)
+        raw.erase(0, 28);
+    else if (lower.rfind("custom_game/", 0) == 0)
+        raw.erase(0, 12);
+
+    const std::string lowerAfterPrefix = ToLowerAscii(raw);
+    if (lowerAfterPrefix.size() > 7 && lowerAfterPrefix.compare(lowerAfterPrefix.size() - 7, 7, ".vxml_c") == 0)
+        raw.resize(raw.size() - 7);
+    else if (lowerAfterPrefix.size() > 5 && lowerAfterPrefix.compare(lowerAfterPrefix.size() - 5, 5, ".vxml") == 0)
+        raw.resize(raw.size() - 5);
+
+    while (!raw.empty() && raw.back() == '/')
+        raw.pop_back();
+    return raw;
+}
+
 } // namespace
 
 bool ConfigManager::EnsureConfigDir(std::string& outDir) const
@@ -55,27 +78,55 @@ bool ConfigManager::LoadAll()
 {
     std::string dir;
     if (!EnsureConfigDir(dir))
+    {
+        SOURCE2MOD_LOG("HATA: Config dizini olusturulamadi (g_pSource2ModPaths=%p); varsayilan ayarlar kullaniliyor.\n",
+                       static_cast<void*>(g_pSource2ModPaths));
         return false;
+    }
 
     LoadMainConfig(dir);
     LoadRules(dir);
     LoadCustomModels(dir);
+    SOURCE2MOD_LOG("Config yuklendi (%s): default_ui_mode=%s, layout='%s', rules=%zu, custom_models=%zu.\n",
+                   dir.c_str(),
+                   (m_config.studio.defaultUiMode == UiMode::Html) ? "html" : "panorama",
+                   m_config.studio.layoutName.c_str(),
+                   m_rules.size(),
+                   m_customModels.size());
     return true;
 }
 
 void ConfigManager::LoadMainConfig(const std::string& dir)
 {
     if (!g_pSource2ModFiles || !g_pSource2ModJSON)
+    {
+        SOURCE2MOD_LOG("UYARI: config.json okunamadi (Files=%p, JSON=%p); varsayilan ayarlar kullaniliyor.\n",
+                       static_cast<void*>(g_pSource2ModFiles), static_cast<void*>(g_pSource2ModJSON));
         return;
+    }
 
     const std::string path = (fs::path(dir) / "config.json").string();
     std::string contents;
     if (!g_pSource2ModFiles->ReadFile(path.c_str(), contents))
+    {
+        SOURCE2MOD_LOG("UYARI: '%s' bulunamadi/okunamadi; varsayilan ayarlar kullaniliyor (default_ui_mode=%s).\n",
+                       path.c_str(), (m_config.studio.defaultUiMode == UiMode::Html) ? "html" : "panorama");
         return;
+    }
 
     ISource2ModJSONDocument* doc = g_pSource2ModJSON->Parse(contents.c_str(), static_cast<int>(contents.size()));
     if (!doc)
+    {
+        SOURCE2MOD_LOG("HATA: '%s' JSON ayristirilamadi (doc=null); varsayilan ayarlar kullaniliyor.\n", path.c_str());
         return;
+    }
+
+    if (!doc->IsValid() || !doc->Root() || !doc->Root()->IsObject())
+    {
+        SOURCE2MOD_LOG("HATA: '%s' gecersiz JSON kok nesnesi; varsayilan ayarlar kullaniliyor.\n", path.c_str());
+        doc->Release();
+        return;
+    }
 
     if (doc->IsValid() && doc->Root() && doc->Root()->IsObject())
     {
@@ -99,7 +150,13 @@ void ConfigManager::LoadMainConfig(const std::string& dir)
         const auto* studio = (armoryObj && armoryObj->IsObject()) ? armoryObj : root->Get("studio");
         if (studio && studio->IsObject())
         {
-            m_config.studio.layoutName = studio->GetString("layout", m_config.studio.layoutName.c_str());
+            const std::string rawLayout = studio->GetString("layout", m_config.studio.layoutName.c_str());
+            m_config.studio.layoutName = NormalizeLayoutName(rawLayout);
+            if (rawLayout != m_config.studio.layoutName)
+            {
+                SOURCE2MOD_LOG("config.json: layout yolu normalize edildi: '%s' -> '%s'.\n",
+                               rawLayout.c_str(), m_config.studio.layoutName.c_str());
+            }
             // v2 configs still point at the removed 3D studio layout; the new
             // C++ drives armory_root, so the old layout would stay invisible.
             if (m_config.studio.layoutName.empty() || m_config.studio.layoutName == "s2m_weaponskins/studio")
@@ -160,7 +217,16 @@ void ConfigManager::LoadRules(const std::string& dir)
 
     ISource2ModJSONDocument* doc = g_pSource2ModJSON->Parse(contents.c_str(), static_cast<int>(contents.size()));
     if (!doc)
+    {
+        SOURCE2MOD_LOG("UYARI: '%s' JSON ayristirilamadi.\n", path.c_str());
         return;
+    }
+    if (!doc->IsValid() || !doc->Root())
+    {
+        SOURCE2MOD_LOG("UYARI: '%s' gecersiz JSON icerigi.\n", path.c_str());
+        doc->Release();
+        return;
+    }
 
     if (doc->IsValid() && doc->Root())
     {
@@ -206,7 +272,16 @@ void ConfigManager::LoadCustomModels(const std::string& dir)
 
     ISource2ModJSONDocument* doc = g_pSource2ModJSON->Parse(contents.c_str(), static_cast<int>(contents.size()));
     if (!doc)
+    {
+        SOURCE2MOD_LOG("UYARI: '%s' JSON ayristirilamadi.\n", path.c_str());
         return;
+    }
+    if (!doc->IsValid() || !doc->Root())
+    {
+        SOURCE2MOD_LOG("UYARI: '%s' gecersiz JSON icerigi.\n", path.c_str());
+        doc->Release();
+        return;
+    }
 
     if (doc->IsValid() && doc->Root())
     {
@@ -255,6 +330,29 @@ bool ConfigManager::HasCustomModelPermission(CCSPlayerController* player, const 
     if (!player || !g_pSource2ModPermissions || model.permission.empty())
         return true;
     return g_pSource2ModPermissions->PlayerHasPermission(player->GetPlayerSlot(), model.permission.c_str());
+}
+
+std::string NormalizeLayoutName(std::string raw)
+{
+    std::replace(raw.begin(), raw.end(), '\\', '/');
+    while (!raw.empty() && raw.front() == '/')
+        raw.erase(raw.begin());
+
+    const std::string lower = ToLowerAscii(raw);
+    if (lower.rfind("panorama/layout/custom_game/", 0) == 0)
+        raw.erase(0, 28);
+    else if (lower.rfind("custom_game/", 0) == 0)
+        raw.erase(0, 12);
+
+    const std::string lowerAfterPrefix = ToLowerAscii(raw);
+    if (lowerAfterPrefix.size() > 7 && lowerAfterPrefix.compare(lowerAfterPrefix.size() - 7, 7, ".vxml_c") == 0)
+        raw.resize(raw.size() - 7);
+    else if (lowerAfterPrefix.size() > 5 && lowerAfterPrefix.compare(lowerAfterPrefix.size() - 5, 5, ".vxml") == 0)
+        raw.resize(raw.size() - 5);
+
+    while (!raw.empty() && raw.back() == '/')
+        raw.pop_back();
+    return raw;
 }
 
 } // namespace s2m_weaponskins
