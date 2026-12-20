@@ -183,13 +183,13 @@ bool S2MWeaponSkinsPlugin::Load(ISource2ModAPI* api, char* error, size_t maxlen,
     {
         for (int i = 0; i < gv->maxClients; ++i)
         {
-            if (auto* p = CCSPlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
+            if (auto* p = CBasePlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
             {
                 const uint64_t sid = p->GetSteamID();
                 if (sid > 0)
                 {
                     m_storage.LoadPlayerAsync(sid, i, m_config.Config().studio.defaultUiMode, [this](uint64_t loadedSid) {
-                        if (auto* pc = CCSPlayerController::FromSteamId(loadedSid))
+                        if (auto* pc = CBasePlayerController::FromSteamId(loadedSid))
                             m_applier.ApplySpawnCosmetics(pc);
                     });
                 }
@@ -327,7 +327,7 @@ void S2MWeaponSkinsPlugin::OnClientAuthorized(CPlayerSlot slot, uint64 uSteamId)
 {
     if (uSteamId == 0) return;
     m_storage.LoadPlayerAsync(uSteamId, slot.Get(), m_config.Config().studio.defaultUiMode, [this](uint64_t loadedSid) {
-        if (auto* p = CCSPlayerController::FromSteamId(loadedSid))
+        if (auto* p = CBasePlayerController::FromSteamId(loadedSid))
             m_applier.ApplySpawnCosmetics(p);
     });
 }

@@ -323,7 +323,7 @@ void UiController::PrewarmPlayerHuds()
     {
         if (m_playerHuds[i].layout.Get())
             continue;
-        auto* p = CCSPlayerController::FromSlot(i);
+        auto* p = CBasePlayerController::FromSlot(i);
         if (!p || p->IsBot() || !p->IsConnected() || p->GetSteamID() == 0)
             continue;
         EnsurePlayerHud(p);
@@ -416,7 +416,7 @@ void UiController::DestroyPlayerHud(int slotIdx)
     }
     if (auto* lay = hs.layout.Get())
     {
-        auto* p = CCSPlayerController::FromSlot(slotIdx);
+        auto* p = CBasePlayerController::FromSlot(slotIdx);
         SetHudClass(hs, lay, "armory_root", "show", false, p);
         if (p)
             lay->SetInputCaptureEnabled(false, p);
@@ -3190,7 +3190,7 @@ void UiController::RegisterCommands()
 
 void UiController::CmdOpenStudio(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args, SkinCategory cat)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player) return;
 
     if (args.ArgC() >= 2 && m_storage)
@@ -3257,7 +3257,7 @@ void UiController::CmdOpenStudio(const Source2ModCommandContext& ctx, const Sour
 
 void UiController::CmdSetFloat(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player || !m_storage || player->GetSteamID() == 0) return;
     if (args.ArgC() < 2) { OpenStudio(player, SkinCategory::Weapons); return; }
 
@@ -3287,7 +3287,7 @@ void UiController::CmdSetFloat(const Source2ModCommandContext& ctx, const Source
 
 void UiController::CmdSetSeed(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player || !m_storage || player->GetSteamID() == 0) return;
     if (args.ArgC() < 2) { OpenStudio(player, SkinCategory::Weapons); return; }
 
@@ -3317,7 +3317,7 @@ void UiController::CmdSetSeed(const Source2ModCommandContext& ctx, const Source2
 
 void UiController::CmdSetNameTag(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player || !m_storage || player->GetSteamID() == 0) return;
 
     const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
@@ -3346,7 +3346,7 @@ void UiController::CmdSetNameTag(const Source2ModCommandContext& ctx, const Sour
 
 void UiController::CmdInspectLink(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player || !m_storage || player->GetSteamID() == 0 || args.ArgC() < 2) return;
 
     const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
@@ -3393,7 +3393,7 @@ void UiController::CmdInspectLink(const Source2ModCommandContext& ctx, const Sou
 
 void UiController::CmdCopyPlayer(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player || !m_storage || !g_pSource2ModTargeting || args.ArgC() < 2) return;
 
     std::vector<CPlayerSlot> targets;
@@ -3405,7 +3405,7 @@ void UiController::CmdCopyPlayer(const Source2ModCommandContext& ctx, const Sour
         return;
     }
 
-    auto* targetCtrl = CCSPlayerController::FromSlot(targets[0]);
+    auto* targetCtrl = CBasePlayerController::FromSlot(targets[0]);
     if (!targetCtrl) return;
 
     auto* srcState = m_storage->GetPlayerState(targetCtrl->GetSteamID());
@@ -3429,7 +3429,7 @@ void UiController::CmdCopyPlayer(const Source2ModCommandContext& ctx, const Sour
 
 void UiController::CmdLoadout(const Source2ModCommandContext& ctx, const Source2ModCommandArgs& args)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player || !m_storage) return;
     auto* state = m_storage->GetPlayerState(player->GetSteamID());
     if (!state) return;
@@ -3470,7 +3470,7 @@ void UiController::CmdLoadout(const Source2ModCommandContext& ctx, const Source2
 
 void UiController::CmdToggleShuffle(const Source2ModCommandContext& ctx, const Source2ModCommandArgs&)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player || !m_storage) return;
     auto* state = m_storage->GetPlayerState(player->GetSteamID());
     if (!state) return;
@@ -3481,20 +3481,20 @@ void UiController::CmdToggleShuffle(const Source2ModCommandContext& ctx, const S
 
 void UiController::CmdAgents(const Source2ModCommandContext& ctx, const Source2ModCommandArgs&)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player) return;
     OpenStudio(player, SkinCategory::Agents);
 }
 
 void UiController::CmdReloadMe(const Source2ModCommandContext& ctx, const Source2ModCommandArgs&)
 {
-    auto* player = CCSPlayerController::FromSlot(ctx.GetPlayerSlot());
+    auto* player = CBasePlayerController::FromSlot(ctx.GetPlayerSlot());
     if (!player || !m_storage) return;
     const uint64_t sid = player->GetSteamID();
     const UiMode defMode = m_config ? m_config->Config().studio.defaultUiMode : UiMode::Panorama;
     m_storage->LoadPlayerAsync(sid, player->GetSlot(), defMode,
         [this](uint64_t loadedSid) {
-            if (auto* p = CCSPlayerController::FromSteamId(loadedSid))
+            if (auto* p = CBasePlayerController::FromSteamId(loadedSid))
             {
                 if (m_applier)
                 {
@@ -3522,10 +3522,10 @@ void UiController::CmdAdminReload(const Source2ModCommandContext& ctx, const Sou
         {
             for (int i = 0; i < gv->maxClients; ++i)
             {
-                if (auto* p = CCSPlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
+                if (auto* p = CBasePlayerController::FromSlot(i); p && !p->IsBot() && p->IsConnected())
                 {
                     m_storage->LoadPlayerAsync(p->GetSteamID(), i, defMode, [this](uint64_t sid) {
-                        if (auto* pc = CCSPlayerController::FromSteamId(sid); pc && m_applier)
+                        if (auto* pc = CBasePlayerController::FromSteamId(sid); pc && m_applier)
                         {
                             m_applier->ApplySpawnCosmetics(pc);
                             m_applier->RefreshAllHeldWeapons(pc, true);
@@ -3539,10 +3539,10 @@ void UiController::CmdAdminReload(const Source2ModCommandContext& ctx, const Sou
     }
 
     const uint64_t targetSid = std::strtoull(arg.c_str(), nullptr, 10);
-    if (auto* p = CCSPlayerController::FromSteamId(targetSid))
+    if (auto* p = CBasePlayerController::FromSteamId(targetSid))
     {
         m_storage->LoadPlayerAsync(targetSid, p->GetSlot(), defMode, [this](uint64_t sid) {
-            if (auto* pc = CCSPlayerController::FromSteamId(sid); pc && m_applier)
+            if (auto* pc = CBasePlayerController::FromSteamId(sid); pc && m_applier)
             {
                 m_applier->ApplySpawnCosmetics(pc);
                 m_applier->RefreshAllHeldWeapons(pc, true);
